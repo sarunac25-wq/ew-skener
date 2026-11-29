@@ -176,7 +176,7 @@ textarea.copy{width:100%;min-height:70px;margin-top:8px;font:12px ui-monospace,M
       </select>
     </div>
     <div class="coins" id="list"><div class="empty">Još nije skenirano.</div></div>
-    <p class="small muted" style="margin:12px 0 0">EWO_LB = EMA(5) − EMA(35) od cene zatvaranja. EWO divergencija: talas 3 ima najveći EWO, EWO se vrati do nule (talas 4), a u talasu 5 EWO je niži od talasa 3. Cena talasa 5 je iznad talasa 3, ili ispod njega kod skraćene pete („skr.“). Strelica ↓ = medveđa, ↑ = bikovska. Pravi OI = promena OI − promena cene, za 4h. Tumačenje gleda smer cene i OI za 4h: novi longovi, novi shortovi, zatvaranje shortova ili zatvaranje longova.</p>
+    <p class="small muted" style="margin:12px 0 0">EWO_LB = EMA(5) − EMA(35) od cene zatvaranja. EWO divergencija: W3 ima najveći EWO, ali ne i najveću cenu. EWO se vrati do nule (W4). W5 ima manji EWO od W3, a veću cenu (kod bikovske: nižu). Strelica ↓ = medveđa, ↑ = bikovska. Pravi OI = promena OI − promena cene, za 4h. Tumačenje gleda smer cene i OI za 4h: novi longovi, novi shortovi, zatvaranje shortova ili zatvaranje longova.</p>
   </section>
 
   <section class="card">
@@ -329,10 +329,10 @@ async function klines(sym, interval, limit){
 function ema(x, n){ const o = Array(x.length).fill(null); if(x.length < n) return o; let s = 0; for(let i = 0; i < n; i++) s += x[i]; let e = s/n; o[n-1] = e; const a = 2/(n+1); for(let i = n; i < x.length; i++){ e = a*x[i] + (1-a)*e; o[i] = e; } return o; }
 function ewoLB(k){ const cl = k.map(b => b.c), a = ema(cl, 5), b = ema(cl, 35); return cl.map((_, i) => b[i] == null ? null : a[i] - b[i]); }
 
-/* EWO divergencija talasa 3 i 5:
-   talas 3 = najveći vrh EWO-a u prozoru, talas 4 = EWO se vrati do nule,
-   talas 5 = EWO ponovo raste, ali ostaje ispod vrha talasa 3.
-   Cena talasa 5: iznad vrha talasa 3 (obična peta) ili ispod njega (skraćena peta, truncation). */
+/* EWO divergencija talasa 3 i 5 (pravilo iz strategije):
+   W3: EWO je najveći, cena nije najveća.
+   W5: EWO je manji od EWO-a u W3, a cena je veća od cene u W3.
+   Između njih EWO se vrati do nule (W4). Skraćena peta se NE računa. */
 function detectDiv(k, ew){
   const L = k.length - 1, from = Math.max(40, L - 200), out = [];
   const absv = ew.slice(from).filter(v => v != null).map(Math.abs).sort((a,b) => a-b);
@@ -353,15 +353,9 @@ function detectDiv(k, ew){
     let p3 = -Infinity, j3 = i3; for(let i = i3; i <= i4; i++) if(px(i) > p3){ p3 = px(i); j3 = i; }
     let p5 = -Infinity, i5 = -1; for(let i = i4 + 1; i <= L; i++) if(px(i) > p5){ p5 = px(i); i5 = i; }
     if(i5 < 0) continue;
+    if(!(p5 > p3)) continue;                                  // W5: cena mora biti veća od cene W3
     let p4 = Infinity; for(let i = j3; i <= i5; i++) p4 = Math.min(p4, lowp(i));
-    let trunc = false;
-    if(!(p5 > p3)){
-      // skraćena peta: cena nadoknadi bar 61.8% pada talasa 4 i talas 5 je već okrenuo nadole
-      const enough = p5 >= p4 + 0.618*(p3 - p4);
-      const turned = (e(L) != null && e(L) <= 0.8*e5) || (sg > 0 ? k[L].c : -k[L].c) <= p5 - 0.236*(p5 - p4);
-      if(!enough || !turned || i5 >= L) continue;
-      trunc = true;
-    }
+    const trunc = false;
     out.push({dir: sg > 0 ? 'bear' : 'bull', trunc, i3, j3, i4, i5, i5e, p3: p3*sg, p4: p4*sg, p5: p5*sg, e3: m*sg, e5: e5*sg,
               ratio: e5/m, age: L - i5, t3: k[i3].t, t5: k[i5].t, now: (ew[L] || 0)*sg});
   }
@@ -567,9 +561,7 @@ function ewoBlock(c){
     const v = c.ew[t][c.ew[t].length-1], d = c.div.find(x => x.tf === t);
     return `<button class="tfb" data-sym="${esc(c.sym)}" data-tf="${t}" aria-pressed="${t === tf}">${t}${d ? ' ' + arrow(d) : ''}<b class="${cls(v)}">${esc(fp(v))}</b></button>`;
   }).join('');
-  const divs = c.div.map(d => `<li><a class="${d.dir === 'bear' ? 'neg' : 'pos'}" style="font-weight:700" href="${esc(tvLink(c.sym, d.tf))}" target="${tvTarget()}" rel="noopener">${d.tf}</a> ${DIR_TXT[d.dir]}: EWO talasa 5 je ${Math.round(d.ratio*100)}% vrha talasa 3. ${d.trunc
-      ? `Skraćena peta: cena ${esc(fp(d.p5))} nije prešla talas 3 (${esc(fp(d.p3))}).`
-      : `Cena talasa 5 ${esc(fp(d.p5))} je ${d.dir === 'bear' ? 'iznad' : 'ispod'} talasa 3 (${esc(fp(d.p3))}).`} Vrh talasa 5 ${agoTxt(d.age)}${d.now < 0 ? ' (EWO je već prešao nulu)' : ''}</li>`).join('');
+  const divs = c.div.map(d => `<li><a class="${d.dir === 'bear' ? 'neg' : 'pos'}" style="font-weight:700" href="${esc(tvLink(c.sym, d.tf))}" target="${tvTarget()}" rel="noopener">${d.tf}</a> ${DIR_TXT[d.dir]}: EWO W5 je ${Math.round(d.ratio*100)}% EWO-a W3, a cena W5 ${esc(fp(d.p5))} je ${d.dir === 'bear' ? 'iznad' : 'ispod'} cene W3 (${esc(fp(d.p3))}). Vrh W5 ${agoTxt(d.age)}${d.now < 0 ? ' (EWO je već prešao nulu)' : ''}</li>`).join('');
   return `<div class="ewo"><div class="small muted">EWO_LB (5, 35)</div><div class="tfbs">${btns}</div>${miniChart(c, tf)}<a class="tvtf" href="${esc(tvLink(c.sym, tf))}" target="${tvTarget()}" rel="noopener">Otvori ${esc(tf)} grafik u TradingView-u</a>${divs ? `<ul class="divs">${divs}</ul>` : ''}</div>`;
 }
 function miniChart(c, tf){
