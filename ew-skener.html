@@ -176,7 +176,7 @@ textarea.copy{width:100%;min-height:70px;margin-top:8px;font:12px ui-monospace,M
       </select>
     </div>
     <div class="coins" id="list"><div class="empty">Još nije skenirano.</div></div>
-    <p class="small muted" style="margin:12px 0 0">EWO_LB = EMA(5) − EMA(35) od cene zatvaranja. Divergencija: najjači EWO je talas 3, EWO se vrati do nule (talas 4), pa cena napravi nov vrh ili dno uz niži EWO (talas 5). Strelica ↓ = medveđa, ↑ = bikovska. Pravi OI = promena OI − promena cene, za 4h. Tumačenje gleda smer cene i OI za 4h: novi longovi, novi shortovi, zatvaranje shortova ili zatvaranje longova.</p>
+    <p class="small muted" style="margin:12px 0 0">EWO_LB = EMA(5) − EMA(35) od cene zatvaranja. EWO divergencija: talas 3 ima najveći EWO, EWO se vrati do nule (talas 4), a u talasu 5 EWO je niži od talasa 3. Cena talasa 5 je iznad talasa 3, ili ispod njega kod skraćene pete („skr.“). Strelica ↓ = medveđa, ↑ = bikovska. Pravi OI = promena OI − promena cene, za 4h. Tumačenje gleda smer cene i OI za 4h: novi longovi, novi shortovi, zatvaranje shortova ili zatvaranje longova.</p>
   </section>
 
   <section class="card">
@@ -329,9 +329,10 @@ async function klines(sym, interval, limit){
 function ema(x, n){ const o = Array(x.length).fill(null); if(x.length < n) return o; let s = 0; for(let i = 0; i < n; i++) s += x[i]; let e = s/n; o[n-1] = e; const a = 2/(n+1); for(let i = n; i < x.length; i++){ e = a*x[i] + (1-a)*e; o[i] = e; } return o; }
 function ewoLB(k){ const cl = k.map(b => b.c), a = ema(cl, 5), b = ema(cl, 35); return cl.map((_, i) => b[i] == null ? null : a[i] - b[i]); }
 
-/* Divergencija po EWO metodi:
-   talas 3 = najjači EWO u prozoru, talas 4 = EWO se vrati do nule,
-   talas 5 = cena pravi nov ekstrem iznad talasa 3, a EWO je niži. */
+/* EWO divergencija talasa 3 i 5:
+   talas 3 = najveći vrh EWO-a u prozoru, talas 4 = EWO se vrati do nule,
+   talas 5 = EWO ponovo raste, ali ostaje ispod vrha talasa 3.
+   Cena talasa 5: iznad vrha talasa 3 (obična peta) ili ispod njega (skraćena peta, truncation). */
 function detectDiv(k, ew){
   const L = k.length - 1, from = Math.max(40, L - 200), out = [];
   const absv = ew.slice(from).filter(v => v != null).map(Math.abs).sort((a,b) => a-b);
@@ -339,19 +340,30 @@ function detectDiv(k, ew){
   for(const sg of [1, -1]){                                  // 1: uzlazni impuls → medveđa divergencija
     const e = i => ew[i] == null ? null : ew[i]*sg;
     const px = i => sg > 0 ? k[i].h : -k[i].l;
+    const lowp = i => sg > 0 ? k[i].l : -k[i].h;
     let i3 = -1, m = 0;
     for(let i = from; i <= L; i++){ const v = e(i); if(v != null && v > m){ m = v; i3 = i; } }
-    if(i3 < 0 || i3 > L - 6 || m < p80) continue;           // talas 3 mora biti jak i završen
+    if(i3 < 0 || i3 > L - 6 || m < p80) continue;           // talas 3: najveći EWO, jak i završen
     let i4 = -1, mn = Infinity;
     for(let i = i3 + 1; i <= L; i++){ const v = e(i); if(v != null && v < mn){ mn = v; i4 = i; } }
     if(i4 < 0 || !(mn <= 0.15*m)) continue;                   // talas 4: EWO se vratio do nule
+    let e5 = -Infinity, i5e = -1;
+    for(let i = i4 + 1; i <= L; i++){ const v = e(i); if(v != null && v > e5){ e5 = v; i5e = i; } }
+    if(!(e5 > 0)) continue;                                   // talas 5: EWO ponovo iznad nule, a ispod vrha 3 (m je maksimum)
     let p3 = -Infinity, j3 = i3; for(let i = i3; i <= i4; i++) if(px(i) > p3){ p3 = px(i); j3 = i; }
     let p5 = -Infinity, i5 = -1; for(let i = i4 + 1; i <= L; i++) if(px(i) > p5){ p5 = px(i); i5 = i; }
-    if(i5 < 0 || !(p5 > p3)) continue;                        // talas 5: nov ekstrem cene
-    let e5 = -Infinity; for(let i = i4 + 1; i <= L; i++){ const v = e(i); if(v != null && v > e5) e5 = v; }
-    if(!(e5 > 0)) continue;                                   // EWO u talasu 5 iznad nule, ali niži od talasa 3
-    out.push({dir: sg > 0 ? 'bear' : 'bull', i3, j3, i4, i5, p3: p3*sg, p5: p5*sg, e3: m*sg, e5: e5*sg, ratio: e5/m, age: L - i5,
-              t3: k[i3].t, t5: k[i5].t, now: (ew[L] || 0)*sg});
+    if(i5 < 0) continue;
+    let p4 = Infinity; for(let i = j3; i <= i5; i++) p4 = Math.min(p4, lowp(i));
+    let trunc = false;
+    if(!(p5 > p3)){
+      // skraćena peta: cena nadoknadi bar 61.8% pada talasa 4 i talas 5 je već okrenuo nadole
+      const enough = p5 >= p4 + 0.618*(p3 - p4);
+      const turned = (e(L) != null && e(L) <= 0.8*e5) || (sg > 0 ? k[L].c : -k[L].c) <= p5 - 0.236*(p5 - p4);
+      if(!enough || !turned || i5 >= L) continue;
+      trunc = true;
+    }
+    out.push({dir: sg > 0 ? 'bear' : 'bull', trunc, i3, j3, i4, i5, i5e, p3: p3*sg, p4: p4*sg, p5: p5*sg, e3: m*sg, e5: e5*sg,
+              ratio: e5/m, age: L - i5, t3: k[i3].t, t5: k[i5].t, now: (ew[L] || 0)*sg});
   }
   return out;
 }
@@ -442,7 +454,7 @@ async function scan(){
       }
     }, (d, n) => setProg(0.6 + 0.4*d/n));
     const divCoins = coins.filter(c => c.div && c.div.length);
-    for(const c of divCoins){ const dirs = [...new Set(c.div.map(d => d.dir))]; dirs.forEach(dr => c.tags.push(dr === 'bear' ? 'div ↓' : 'div ↑')); }
+    for(const c of divCoins){ const tg = [...new Set(c.div.map(d => 'EWO div ' + arrow(d)))]; tg.forEach(t => c.tags.push(t)); }
     // nove divergencije od prošlog skeniranja
     const seen = LS.get('seenDiv', {}), nowT = Date.now(), fresh = [];
     for(const c of divCoins) for(const d of c.div){ const key = divKey(c.sym, d); if(!seen[key]){ fresh.push({c, d}); } seen[key] = seen[key] || nowT; }
@@ -547,21 +559,24 @@ function cardTf(c){                                     // TF izabran na kartici
   const d = c.div.find(x => has(x.tf)); if(d) return d.tf;
   return has('1h') ? '1h' : R.tfs.find(has) || null;
 }                                     // izabrani TF za mini grafik, po coinu
-const DIR_TXT = {bear:'Medveđa divergencija (kraj talasa 5 nagore)', bull:'Bikovska divergencija (kraj talasa 5 nadole)'};
+const DIR_TXT = {bear:'Medveđa EWO divergencija', bull:'Bikovska EWO divergencija'};
+const arrow = d => (d.dir === 'bear' ? '↓' : '↑') + (d.trunc ? ' skr.' : '');
 function ewoBlock(c){
   const tf = cardTf(c);
   const btns = R.tfs.filter(t => c.ew[t]).map(t => {
     const v = c.ew[t][c.ew[t].length-1], d = c.div.find(x => x.tf === t);
-    return `<button class="tfb" data-sym="${esc(c.sym)}" data-tf="${t}" aria-pressed="${t === tf}">${t}${d ? (d.dir === 'bear' ? ' ↓' : ' ↑') : ''}<b class="${cls(v)}">${esc(fp(v))}</b></button>`;
+    return `<button class="tfb" data-sym="${esc(c.sym)}" data-tf="${t}" aria-pressed="${t === tf}">${t}${d ? ' ' + arrow(d) : ''}<b class="${cls(v)}">${esc(fp(v))}</b></button>`;
   }).join('');
-  const divs = c.div.map(d => `<li><a class="${d.dir === 'bear' ? 'neg' : 'pos'}" style="font-weight:700" href="${esc(tvLink(c.sym, d.tf))}" target="${tvTarget()}" rel="noopener">${d.tf}</a> ${DIR_TXT[d.dir]}: cena ${esc(fp(d.p5))} ${d.dir === 'bear' ? '>' : '<'} talas 3 ${esc(fp(d.p3))}, EWO ${Math.round(d.ratio*100)}% vrha talasa 3, ${agoTxt(d.age)}${d.now < 0 ? ' (EWO je već prešao nulu)' : ''}</li>`).join('');
+  const divs = c.div.map(d => `<li><a class="${d.dir === 'bear' ? 'neg' : 'pos'}" style="font-weight:700" href="${esc(tvLink(c.sym, d.tf))}" target="${tvTarget()}" rel="noopener">${d.tf}</a> ${DIR_TXT[d.dir]}: EWO talasa 5 je ${Math.round(d.ratio*100)}% vrha talasa 3. ${d.trunc
+      ? `Skraćena peta: cena ${esc(fp(d.p5))} nije prešla talas 3 (${esc(fp(d.p3))}).`
+      : `Cena talasa 5 ${esc(fp(d.p5))} je ${d.dir === 'bear' ? 'iznad' : 'ispod'} talasa 3 (${esc(fp(d.p3))}).`} Vrh talasa 5 ${agoTxt(d.age)}${d.now < 0 ? ' (EWO je već prešao nulu)' : ''}</li>`).join('');
   return `<div class="ewo"><div class="small muted">EWO_LB (5, 35)</div><div class="tfbs">${btns}</div>${miniChart(c, tf)}<a class="tvtf" href="${esc(tvLink(c.sym, tf))}" target="${tvTarget()}" rel="noopener">Otvori ${esc(tf)} grafik u TradingView-u</a>${divs ? `<ul class="divs">${divs}</ul>` : ''}</div>`;
 }
 function miniChart(c, tf){
   const k = c.k[tf], ew = c.ew[tf]; if(!k) return '';
   const N = Math.min(120, k.length), from = k.length - N, W = 320, PH = 70, EH = 44, G = 6, pad = 3;
   const bars = k.slice(from), lo = Math.min(...bars.map(b => b.l)), hi = Math.max(...bars.map(b => b.h));
-  const x = i => pad + (i - from + 0.5)*(W - 2*pad)/N, y = v => pad + (hi - v)/(hi - lo || 1)*(PH - 2*pad);
+  const x = i => pad + (i - from + 0.5)*(W - 2*pad)/N, y = v => 13 + (hi - v)/(hi - lo || 1)*(PH - 26);   // mesto za oznake 3 i 5
   const ev = ew.slice(from), mx = Math.max(1e-12, ...ev.filter(v => v != null).map(Math.abs)), y0 = PH + G + EH/2, bw = Math.max(1, (W - 2*pad)/N*0.7);
   let s = `<svg class="mini" viewBox="0 0 ${W} ${PH + G + EH}" role="img" aria-label="Cena i EWO ${tf}">`;
   s += `<polyline class="mini-px" points="${bars.map((b, j) => x(from+j).toFixed(1) + ',' + y(b.c).toFixed(1)).join(' ')}"/>`;
@@ -574,6 +589,12 @@ function miniChart(c, tf){
       s += `<text class="mini-lbl" x="${x(i).toFixed(1)}" y="${(bear ? y(p) - 3 : y(p) + 10).toFixed(1)}" text-anchor="middle">${lbl}</text>`;
     }
     if(d.j3 >= from) s += `<line class="mini-div" x1="${x(d.j3)}" y1="${y(d.p3)}" x2="${x(d.i5)}" y2="${y(d.p5)}"/>`;
+    // EWO: vrh talasa 3 i niži vrh talasa 5
+    const ey = v => y0 - v/mx*(EH/2 - 1);
+    if(d.i3 >= from){
+      s += `<line class="mini-div" x1="${x(d.i3)}" y1="${ey(d.e3)}" x2="${x(d.i5e)}" y2="${ey(d.e5)}"/>`;
+      for(const [i, v, lbl] of [[d.i3, d.e3, '3'], [d.i5e, d.e5, '5']]) s += `<text class="mini-lbl" x="${x(i).toFixed(1)}" y="${(bear ? ey(v) - 2 : ey(v) + 9).toFixed(1)}" text-anchor="middle">${lbl}</text>`;
+    }
   }
   return s + '</svg>';
 }
@@ -592,12 +613,12 @@ function render(){
   $('#rejInfo').textContent = `Odbijeno: likvidnost ${R.rej.likvidnost}, mlađi od ${S.minAgeDays} dana ${R.rej.novi}, delisting ${R.rej.delisting}, ručno ${R.rej.iskljuceno}. OI i promet su samo sa Bybita.`;
   $('#fresh').innerHTML = R.fresh && R.fresh.length
     ? `<b>Nove divergencije (${R.fresh.length})</b>` + R.tfs.filter(tf => R.fresh.some(f => f.d.tf === tf)).map(tf =>
-        `<div class="ftf"><span class="pill warn">${esc(tf)}</span> ${R.fresh.filter(f => f.d.tf === tf).map(f => `<a href="${esc(tvLink(f.c.sym, f.d.tf))}" target="${tvTarget()}" rel="noopener">${esc(f.c.sym)}.P</a> ${f.d.dir === 'bear' ? '↓' : '↑'}`).join(' · ')}</div>`).join('')
+        `<div class="ftf"><span class="pill warn">${esc(tf)}</span> ${R.fresh.filter(f => f.d.tf === tf).map(f => `<a href="${esc(tvLink(f.c.sym, f.d.tf))}" target="${tvTarget()}" rel="noopener">${esc(f.c.sym)}.P</a> ${arrow(f.d)}`).join(' · ')}</div>`).join('')
     : '';
   // sve aktivne divergencije po TF-u (i one koje nisu nove)
   const byTf = R.tfs.map(tf => [tf, R.sets.div.flatMap(c => c.div.filter(d => d.tf === tf).map(d => ({c, d})))]);
   $('#divTf').innerHTML = R.sets.div.length ? byTf.map(([tf, arr]) => `<div class="dtrow"><b>${esc(tf)}</b><span>${arr.length
-      ? arr.map(x => `<a href="${esc(tvLink(x.c.sym, x.d.tf))}" target="${tvTarget()}" rel="noopener">${esc(x.c.sym)}.P</a> <span class="${x.d.dir === 'bear' ? 'neg' : 'pos'}">${x.d.dir === 'bear' ? '↓' : '↑'}</span>`).join(' · ')
+      ? arr.map(x => `<a href="${esc(tvLink(x.c.sym, x.d.tf))}" target="${tvTarget()}" rel="noopener">${esc(x.c.sym)}.P</a> <span class="${x.d.dir === 'bear' ? 'neg' : 'pos'}">${arrow(x.d)}</span>`).join(' · ')
       : '<span class="muted">nema</span>'}</span></div>`).join('') : '<div class="muted small">Nema aktivnih divergencija.</div>';
   const list = current();
   $('#list').innerHTML = list.length ? list.map(card).join('') : '<div class="empty">Nema coinova u ovoj grupi.</div>';
