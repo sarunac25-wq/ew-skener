@@ -1,30 +1,64 @@
-# USDT.P Skener
+# EW Skener
 
-Skener sa tri Coinalyze filtera iz rutine pre sesije (koraci 3–4), na Bybit USDT perpetual ugovorima. Radi u browseru, sa javnim Bybit podacima, bez naloga i API ključeva. Ne broji talase i ne traži divergencije.
+Skener za Bybit USDT perpetual (USDT.P) po strategiji „EW strategija: 5 talasa“. Glavni setup je **5W short**: kraj impulsa od 5 talasa nagore, uz EWO divergenciju. Radi u browseru, sa javnim Bybit podacima, bez naloga i API ključeva.
 
-## Tri filtera
-| Filter | Uslovi |
-|---|---|
-| Likvidnost | promet 24h ≥ 50M $ (uslov OI ≥ 10M $ je isključen) |
-| OI raste | isto + promena OI 4h > +5% |
-| OI pada | isto + promena OI 4h < −5% |
+## Šta vidiš
+- **Najbolje sada:** najviše 12 coinova, poređanih ovim redom:
+  1. okidač 5W,
+  2. 5W short u zoni ulaza,
+  3. priprema 5W short (talas 5 je u zoni završetka),
+  4. 5W long,
+  5. Setup 2 i 3,
+  6. nagla pomeranja i OI.
+- **Svi USDT.P coinovi uživo:**
+  - cena se osvežava svakih 5–10 s;
+  - promene za 5m, 15m, 1h, 2h, 4h, 1D, 1W, 1M i 1Y;
+  - promet, OI $, OI 4h, pravi OI i funding;
+  - signal setupa.
+  - Može se pretraživati, sortirati po svakoj koloni i filtrirati: Svi, Likvidnost, OI raste, OI pada, Moveri, Setupi.
+- **Pragovi za promenu:**
+  - zadati: 5m 5%, 15m 5%, 1h 10%, 2h 20%;
+  - moj predlog: 4h 25%, 1D 30%, 1W 50%, 1M 100%, 1Y 300%.
+  - Sve se menja u Alerti → „Moveri“. Polje je obojeno kad promena pređe pola praga, a jače kad pređe prag.
+- **BTC kontekst:** EWO 1h (prednost long ili short) i upozorenje na jak impuls.
 
-- Samo Bybit USDT.P. Preskače coinove mlađe od 14 dana, delisting i coinove iz polja „Isključi“.
-- Pragovi se menjaju u **Podešavanjima**.
-- Na svakoj kartici:
-  - pravi OI = promena OI − promena cene, za 4h;
-  - tumačenje za 4h: novi longovi, novi shortovi, zatvaranje shortova ili zatvaranje longova;
-  - funding preračunat na 8h.
-- **Kopiraj za TradingView:** izabrani filter kao `BYBIT:SOLUSDT.P,...`.
-- **TradingView na Androidu:** dodir otvara aplikaciju na tom paru.
+## Kako se traži 5W short
+- **Pravila talasa:** 5 talasa bez prekršenog pravila (2 ne ispod 0, 3 nije najkraći, 4 ne ulazi u 1).
+- **EWO divergencija (EWO_LB, EMA 5 − EMA 35):** W3 ima najveći EWO, a W5 ima veću cenu i manji EWO od W3.
+- **Talas 5:** u zoni 0.618–1.0 × talas 1 ili na liniji kanala, sa 5 podtalasa na nižem TF-u.
+- **Faze:**
+  - **priprema:** talas 5 u zoni završetka;
+  - **u zoni:** posle vrha, zona ulaza 50–61.8% prvog pada;
+  - **okidač:** Composite Index preseče svoje proseke na nižem TF-u dok je cena u zoni.
+- Za svaki setup: stop, cilj 1 i 2, R:R, ocena po odeljku 7 strategije (5/5 → 1R, 4/5 → 0.5R) i veličina pozicije.
+- Struktura se gleda na 15m i 1h (menja se u Podešavanjima). Provera ide 20 s posle zatvaranja svake sveće, a za setupe posle vrha svakog minuta.
 
-## Na telefonu
-Otvori `https://sarunac25-wq.github.io/ew-skener/` i klikni **Skeniraj**.
+## Alerti
+Šta šalje:
+- okidač 5W;
+- 5W u zoni;
+- priprema;
+- poništenje (cena iznad vrha W5);
+- Setup 2 i 3;
+- moveri po pragovima;
+- promena BTC prednosti;
+- upozorenje 30 min pre vesti koje upišeš;
+- pregled u 08:45 i 15:15.
 
-Ako dobiješ grešku „Browser nije dobio odgovor od Bybita“:
-1. Na dash.cloudflare.com: **Workers & Pages → Create → Create Worker → Deploy**.
-2. **Edit code**, nalepi `cloudflare-worker.js`, pa **Deploy**.
-3. Adresu Workera upiši u skeneru: **Podešavanja → API adresa**.
+Gde:
+- **Telegram:** napravi bota preko @BotFather, upiši token i klikni „Pronađi moj chat ID“.
+- **ntfy:** push na telefon, bez naloga.
+- **WhatsApp:** preko CallMeBot-a (nezvanično).
+- **U samom skeneru:** zvuk, vibracija i obaveštenja browsera.
 
-## Na računaru
-Dvaput klikni na `ew-skener.html`. Ako browser blokira pozive, pokreni `python3 serve.py` (Windows: `py serve.py`).
+Alerti se šalju samo dok je skener otvoren negde. Za 24/7 ga drži otvorenog na računaru kod kuće i uključi Podešavanja → „Radi i kad je kartica u pozadini“. Token i brojevi ostaju samo u tom browseru.
+
+## Pokretanje
+- **Telefon:** `https://sarunac25-wq.github.io/ew-skener/`
+- **Računar:** dvaput klikni na `ew-skener.html`. Ako browser blokira pozive, pokreni `python3 serve.py` (Windows: `py serve.py`).
+- Ako dobiješ grešku „Nema odgovora od Bybita“, napravi Cloudflare Worker iz `cloudflare-worker.js` i upiši njegovu adresu u Podešavanja → API adresa.
+
+## Granice
+- Count je heuristika. Glavni i alternativni count i strukturu potvrdi na TradingView-u (zlatno pravilo 1).
+- Skener poštuje Bybitovo ograničenje (najviše 400 zahteva u 5 s, granica je 600).
+- Prvo učitavanje svih coinova šalje oko 2500 zahteva i traje oko pola minuta do minut.
