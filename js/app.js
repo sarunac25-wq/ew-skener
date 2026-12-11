@@ -745,6 +745,19 @@ function browserNotify(item){
   const opts = {body: item.body, tag: item.key || item.title, data: {url: item.url}, renotify: item.lvl >= 2, requireInteraction: item.lvl >= 3};
   try{ if(SWREG) SWREG.showNotification(item.title, opts); else new Notification(item.title, opts); }catch(e){}
 }
+/* ntfy.sh besplatno: 250 poruka dnevno; preteranim slanjem rizikuješ privremenu blokadu IP adrese */
+const NTFY_MAX = 250;
+function ntfyDay(){ const d = LS.get('ntfyDay', {d: '', n: 0}); return d.d === todayKey() ? d : {d: todayKey(), n: 0}; }
+function ntfyAllowed(lvl){ const n = ntfyDay().n; return n < 200 || (n < 240 && lvl >= 2) || (n < NTFY_MAX && lvl >= 3); }
+function ntfyCount(){ const d = ntfyDay(); d.n++; LS.set('ntfyDay', d); renderNtfyInfo(); }
+function renderNtfyInfo(){
+  const t = S.ntfy.topic, el = $('#ntfyInfo'); if(!el) return;
+  const n = ntfyDay().n;
+  const lim = n >= NTFY_MAX ? ' Dnevna granica je dostignuta: ntfy nastavlja sutra, ostali kanali rade.' : n >= 240 ? ' Sada šaljem samo okidače.' : n >= 200 ? ' Sada šaljem samo važne alerte, bez movera.' : '';
+  el.textContent = t ? `Danas poslato ${n} od ${NTFY_MAX} (besplatni ntfy.sh).${lim}` : 'Upiši ili napravi naziv teme.';
+  $('#ntfySub').hidden = !t; $('#ntfyCopy').hidden = !t;
+  if(t) $('#ntfySub').href = 'ntfy://ntfy.sh/' + encodeURIComponent(t) + '?display=' + encodeURIComponent('EW Skener');
+}
 const RQ = []; let rqBusy = false;
 function remoteSend(item){
   if(!(S.tg.token && S.tg.chat) && !S.ntfy.topic && !(S.wa.phone && S.wa.key)) return;
@@ -760,16 +773,17 @@ async function rqPump(){
       const u = `https://api.telegram.org/bot${encodeURIComponent(S.tg.token)}/sendMessage?` + new URLSearchParams({chat_id: S.tg.chat, text: html, parse_mode: 'HTML', disable_web_page_preview: 'true'});
       tasks.push(fetch(u, {mode: 'no-cors'}).catch(() => {}));
     }
-    if(S.ntfy.topic){
+    if(S.ntfy.topic && ntfyAllowed(it.lvl)){
       const u = `https://ntfy.sh/${encodeURIComponent(S.ntfy.topic)}/publish?` + new URLSearchParams({message: it.body, title: it.title, priority: String(it.lvl >= 3 ? 5 : it.lvl === 2 ? 4 : 3), ...(it.url ? {click: it.url} : {})});
       tasks.push(fetch(u, {mode: 'no-cors'}).catch(() => {}));
+      ntfyCount();
     }
     if(S.wa.phone && S.wa.key){
       const u = 'https://api.callmebot.com/whatsapp.php?' + new URLSearchParams({phone: S.wa.phone, text, apikey: S.wa.key});
       tasks.push(fetch(u, {mode: 'no-cors'}).catch(() => {}));
     }
     await Promise.all(tasks);
-    await sleep(1500);
+    await sleep(RQ.length > 20 ? 5000 : 1500);                       // ntfy: nalet do 60, pa 1 poruka na 5 s
   }
   rqBusy = false;
 }
@@ -953,7 +967,7 @@ function renderAlertsUI(){
   $('#al-sound').checked = S.al.sound;
   $('#al-remoteMin').value = String(S.al.remoteMin);
   $('#tg-token').value = S.tg.token; $('#tg-chat').value = S.tg.chat;
-  $('#ntfy-topic').value = S.ntfy.topic;
+  $('#ntfy-topic').value = S.ntfy.topic; renderNtfyInfo();
   $('#wa-phone').value = S.wa.phone; $('#wa-key').value = S.wa.key;
   $('#newsTimes').value = NEWS.times; $('#digestTimes').value = S.digestTimes;
   notifState();
@@ -976,11 +990,15 @@ function bindAlertsUI(){
   $('#al-remoteMin').onchange = e => { S.al.remoteMin = +e.target.value; saveS(); };
   const bindTxt = (sel, fn) => $(sel).addEventListener('change', e => { fn(e.target.value.trim()); saveS(); });
   bindTxt('#tg-token', v => S.tg.token = v); bindTxt('#tg-chat', v => S.tg.chat = v);
-  bindTxt('#ntfy-topic', v => S.ntfy.topic = v.replace(/[^A-Za-z0-9_-]/g, ''));
+  bindTxt('#ntfy-topic', v => { S.ntfy.topic = v.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64); $('#ntfy-topic').value = S.ntfy.topic; renderNtfyInfo(); });
   bindTxt('#wa-phone', v => S.wa.phone = v.replace(/[^\d+]/g, '')); bindTxt('#wa-key', v => S.wa.key = v);
   $('#newsTimes').addEventListener('change', e => { NEWS = {date: todayKey(), times: e.target.value}; LS.set('news', NEWS); });
   bindTxt('#digestTimes', v => S.digestTimes = v);
-  $('#ntfyGen').onclick = () => { S.ntfy.topic = 'ews-' + Array.from(crypto.getRandomValues(new Uint8Array(6)), b => b.toString(16).padStart(2, '0')).join(''); $('#ntfy-topic').value = S.ntfy.topic; saveS(); };
+  $('#ntfyGen').onclick = () => { S.ntfy.topic = 'ews-' + Array.from(crypto.getRandomValues(new Uint8Array(6)), b => b.toString(16).padStart(2, '0')).join(''); $('#ntfy-topic').value = S.ntfy.topic; saveS(); renderNtfyInfo(); };
+  $('#ntfyCopy').onclick = () => {
+    const inp = $('#ntfy-topic'), done = () => { $('#ntfyCopy').textContent = 'Kopirano'; setTimeout(() => { $('#ntfyCopy').textContent = 'Kopiraj naziv'; }, 2000); };
+    try{ navigator.clipboard.writeText(S.ntfy.topic).then(done, () => { inp.focus(); inp.select(); }); }catch(e){ inp.focus(); inp.select(); }
+  };
   $('#notifBtn').onclick = async () => {
     if(!('Notification' in window)) return;
     if(S.al.notif && Notification.permission === 'granted'){ S.al.notif = false; saveS(); return notifState(); }

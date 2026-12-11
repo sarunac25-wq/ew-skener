@@ -48,6 +48,13 @@ Skener za Bybit USDT perpetual (USDT.P) po strategiji „EW strategija: 5 talasa
 Gde:
 - **Telegram:** napravi bota preko @BotFather, upiši token i klikni „Pronađi moj chat ID“.
 - **ntfy:** push na telefon, bez naloga.
+  1. Instaliraj aplikaciju ntfy iz Google Play prodavnice.
+  2. U skeneru otvori Alerti → „Gde i za šta“ i klikni „Napravi naziv“.
+  3. Na telefonu klikni „Pretplati se u ntfy aplikaciji“ (link `ntfy://ntfy.sh/<tema>` otvara aplikaciju i pretplaćuje temu).
+  4. Klikni „Pošalji test“.
+  5. Ako skener radi na računaru, tamo upiši isti naziv teme (dugme „Kopiraj naziv“).
+  - Besplatni ntfy.sh dozvoljava 250 poruka dnevno. Posle 200 skener šalje samo važne alerte, posle 240 samo okidače, a na 250 staje do sutra.
+  - Naziv teme je kao lozinka: ne deli ga.
 - **WhatsApp:** preko CallMeBot-a (nezvanično).
 - **U samom skeneru:** zvuk, vibracija i obaveštenja browsera.
 

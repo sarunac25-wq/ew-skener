@@ -248,8 +248,15 @@ label.chk input{margin-top:3px;flex:none}
       </div>
       <div class="chan">
         <h4>ntfy (push na telefon, bez naloga)</h4>
-        <p class="small muted" style="margin:0">Instaliraj aplikaciju ntfy, dodaj (Subscribe) isti naziv teme kao ovde i dobijaš push i kad je telefon zaključan.</p>
-        <div class="row"><input type="text" id="ntfy-topic" placeholder="naziv teme" style="flex:1"><button id="ntfyGen">Napravi naziv</button></div>
+        <ol class="small muted">
+          <li>Instaliraj aplikaciju <b>ntfy</b> iz Google Play prodavnice.</li>
+          <li>Klikni „Napravi naziv“, pa na telefonu „Pretplati se u ntfy aplikaciji“.</li>
+          <li>Klikni „Pošalji test“ na vrhu odeljka Alerti.</li>
+        </ol>
+        <div class="row"><input type="text" id="ntfy-topic" placeholder="naziv teme" style="flex:1" autocomplete="off" spellcheck="false"><button id="ntfyGen">Napravi naziv</button></div>
+        <div class="row"><a class="btn" id="ntfySub" href="#" hidden>Pretplati se u ntfy aplikaciji</a><button id="ntfyCopy" hidden>Kopiraj naziv</button></div>
+        <p class="small muted" id="ntfyInfo" style="margin:0"></p>
+        <p class="small muted" style="margin:0">Naziv teme je kao lozinka: ko ga zna, vidi tvoje alerte. Ne deli ga.</p>
       </div>
       <div class="chan">
         <h4>WhatsApp (CallMeBot, nezvanična usluga)</h4>
@@ -273,7 +280,7 @@ label.chk input{margin-top:3px;flex:none}
     </details>
   </section>
 </main>
-<script src="js/engine.js?v=6"></script>
-<script src="js/app.js?v=6"></script>
+<script src="js/engine.js?v=7"></script>
+<script src="js/app.js?v=7"></script>
 </body>
 </html>
