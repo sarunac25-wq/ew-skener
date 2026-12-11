@@ -113,7 +113,7 @@ textarea.copy{width:100%;min-height:70px;margin-top:8px;font:12px ui-monospace,M
       <div><b>–</b><span>OI pada</span></div>
       <div><b>–</b><span>odbijeno</span></div>
     </div>
-    <p class="small muted" id="rejInfo" style="margin:8px 0 0">Likvidnost: OI ≥ 10M $ i promet 24h ≥ 50M $. OI raste: isto i OI 4h > +5%. OI pada: isto i OI 4h < −5%. Samo Bybit, bez coinova mlađih od 2 nedelje i bez delistinga.</p>
+    <p class="small muted" id="rejInfo" style="margin:8px 0 0">Likvidnost: promet 24h ≥ 50M $. OI raste: isto i OI 4h > +5%. OI pada: isto i OI 4h < −5%. Samo Bybit, bez coinova mlađih od 2 nedelje i bez delistinga.</p>
   </section>
 
   <section class="card">
@@ -179,7 +179,6 @@ const esc = s => String(s).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>
 
 /* ---------- podešavanja (brojevi iz rutine, koraci 3–4) ---------- */
 const SCHEMA = [
-  {k:'minOI', l:'Min. OI na Bybitu ($)', d:10e6, step:1e6},
   {k:'minTurnover', l:'Min. promet 24h ($)', d:50e6, step:5e6},
   {k:'minAgeDays', l:'Min. starost coina (dana)', d:14, step:1},
   {k:'oiThr', l:'OI raste / OI pada: promena OI 4h (%)', d:5, step:0.5},
@@ -286,7 +285,7 @@ async function scan(){
       if(excl.has(c.sym)){ rej.iskljuceno++; continue; }
       if(+ins.deliveryTime > 0){ rej.delisting++; continue; }
       if(c.ageD < S.minAgeDays){ rej.novi++; continue; }
-      if(c.oiv < S.minOI || c.turn < S.minTurnover){ rej.likvidnost++; continue; }
+      if(c.turn < S.minTurnover){ rej.likvidnost++; continue; }                       // OI ≥ 10M je isključen
       coins.push(c);
     }
     setStatus(`Likvidnih: ${coins.length}. Računam OI i cenu za 4h…`);
@@ -398,7 +397,7 @@ function render(){
   $('#stats').innerHTML = [
     [R.coins.length, 'Likvidnost'], [R.sets.oiUp.length, `OI raste (> +${R.thr}%)`], [R.sets.oiDown.length, `OI pada (< −${R.thr}%)`], [rejTotal, 'odbijeno']
   ].map(([v, l]) => `<div><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join('');
-  $('#rejInfo').textContent = `Likvidnost: OI ≥ ${fm(S.minOI)} $ i promet 24h ≥ ${fm(S.minTurnover)} $. OI raste / pada: isto i OI 4h iznad +${R.thr}% / ispod −${R.thr}%. Odbijeno: likvidnost ${R.rej.likvidnost}, mlađi od ${S.minAgeDays} dana ${R.rej.novi}, delisting ${R.rej.delisting}, ručno ${R.rej.iskljuceno}. Podaci su samo sa Bybita.`;
+  $('#rejInfo').textContent = `Likvidnost: promet 24h ≥ ${fm(S.minTurnover)} $ (uslov OI ≥ 10M $ je isključen). OI raste / pada: isto i OI 4h iznad +${R.thr}% / ispod −${R.thr}%. Odbijeno: likvidnost ${R.rej.likvidnost}, mlađi od ${S.minAgeDays} dana ${R.rej.novi}, delisting ${R.rej.delisting}, ručno ${R.rej.iskljuceno}. Podaci su samo sa Bybita.`;
   const list = current();
   $('#list').innerHTML = list.length ? list.map(card).join('') : '<div class="empty">Nema coinova u ovoj grupi.</div>';
 }

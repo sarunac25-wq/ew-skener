@@ -5,7 +5,7 @@ Skener sa tri Coinalyze filtera iz rutine pre sesije (koraci 3–4), na Bybit US
 ## Tri filtera
 | Filter | Uslovi |
 |---|---|
-| Likvidnost | OI ≥ 10M $ i promet 24h ≥ 50M $ |
+| Likvidnost | promet 24h ≥ 50M $ (uslov OI ≥ 10M $ je isključen) |
 | OI raste | isto + promena OI 4h > +5% |
 | OI pada | isto + promena OI 4h < −5% |
 
