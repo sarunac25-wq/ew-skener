@@ -10,6 +10,7 @@ const LS = {
   get(k, d){ try{ const v = localStorage.getItem('ews6.'+k); return v == null ? d : JSON.parse(v); }catch(e){ return d; } },
   set(k, v){ try{ localStorage.setItem('ews6.'+k, JSON.stringify(v)); }catch(e){} }
 };
+const SAFE = !!window.EWS_SAFE;                                     // bezbedni režim: samo cene (vidi čuvar u ew-skener.html)
 const UA = navigator.userAgent, IS_ANDROID = /Android/i.test(UA), IS_MOBILE = /Android|iPhone|iPad|Mobile/i.test(UA);
 const todayKey = () => { const d = new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); };
 const hhmm = t => new Date(t).toLocaleTimeString('sr-RS', {hour:'2-digit', minute:'2-digit'});
@@ -35,7 +36,7 @@ const DEF = {
   thr: Object.fromEntries(WINS.map(w => [w.k, w.thr])),
   ewTfs: ['15m', '1h'], ewAll: false,
   balance: 5000, riskPct: 1, feesPct: 0.11, minStopPct: 0.4,
-  pollSec: IS_MOBILE ? 10 : 5, bgRun: !IS_MOBILE,
+  pollSec: IS_MOBILE ? 10 : 5, bgRun: !IS_MOBILE, ewMax: 0,
   apiBase: '', tvMode: IS_ANDROID ? 'app' : 'web', exclude: '', theme: 'auto',
   al: {sound: true, notif: false, trigger: true, s1A: true, s1B: true, s1long: true, s23: true, invalid: true,
        movers: true, btc: true, news: true, digest: true, moverWins: ['m5','m15','h1','h2','h4','d1'], remoteMin: 1},
@@ -166,7 +167,7 @@ class Ring {
 const COINS = new Map();
 let INST = new Map(), instAt = 0;
 function newCoin(sym, ins){
-  return {sym, ins, ageD: (Date.now() - +ins.launchTime)/864e5, delist: +ins.deliveryTime > 0, ring: new Ring(1600), lastPush: 0,
+  return {sym, ins, ageD: (Date.now() - +ins.launchTime)/864e5, delist: +ins.deliveryTime > 0, ring: new Ring(1300), lastPush: 0,
           chg: {}, refs: null, k: {}, low: {}, ind: {}, setups: [], prio: 0, setupPrio: 0, best: null, seeded: false};
 }
 async function loadInstruments(){
@@ -195,7 +196,7 @@ async function pollTickers(){
     const iv = +ins.fundingInterval || 480; c.f8 = (+x.fundingRate)*(480/iv)*100;
     c.excl = excl.has(c.sym);
     c.liquid = c.turn >= S.minTurnover && c.ageD >= S.minAgeDays && !c.delist && !c.excl;
-    if(t - c.lastPush >= 15000){ c.ring.push(t, p); c.lastPush = t; }
+    if(t - c.lastPush >= 20000){ c.ring.push(t, p); c.lastPush = t; }
     computeChanges(c, t);
   }
   lastPoll = t; polls++;
@@ -218,15 +219,16 @@ function computeChanges(c, t){
 /* 1m istorija za 5m, 15m, 2h i 4h (posle toga se dopunjuje iz živih cena) */
 let seedDone = false, seedProg = 0, seedRun = null;
 function seedAll(){
+  if(SAFE) return Promise.resolve();
   if(seedRun) return seedRun;
   seedDone = false; seedProg = 0;
   const list = [...COINS.values()];
   let done = 0;
   seedRun = Promise.all(list.map(async c => {
     try{
-      const k = await klines(c.sym, '1', 241, P_SEED);
-      const now = Date.now(), pts = [];
-      for(const b of k){ pts.push([b.t, b.o]); pts.push([Math.min(b.t + 59000, now - 1000), b.c]); }
+      const m1 = c.liquid, k = await klines(c.sym, m1 ? '1' : '5', m1 ? 241 : 49, P_SEED);   // nelikvidni: manji paket
+      const now = Date.now(), pts = [], len = m1 ? 59000 : 299000;
+      for(const b of k){ pts.push([b.t, b.o]); pts.push([Math.min(b.t + len, now - 1000), b.c]); }
       const tail = c.ring.since(pts.length ? pts[pts.length-1][0] : 0);
       c.ring.clear(); for(const [t, p] of pts) c.ring.push(t, p); for(const [t, p] of tail) c.ring.push(t, p);
       c.seeded = true; computeChanges(c, Date.now());
@@ -236,7 +238,7 @@ function seedAll(){
   return seedRun;
 }
 
-/* 1W, 1M i 1Y: referentne cene iz 4h i nedeljnih sveća (keš 3 h) */
+/* 1W, 1M i 1Y: referentne cene iz dnevnih i nedeljnih sveća (keš 3 h) */
 const REF_TTL = 3*3600e3;
 let refsAt = 0, refsProg = 0, refsRun = null;
 function refAt(k, target, period){
@@ -255,13 +257,14 @@ function loadRefsCache(){
   return true;
 }
 function refsAll(){
+  if(SAFE) return Promise.resolve();
   if(refsRun) return refsRun;
   const list = [...COINS.values()], at = Date.now();
   let done = 0; refsProg = 0;
   refsRun = Promise.all(list.map(async c => {
     try{
-      const [k4, kw] = await Promise.all([klines(c.sym, '240', 181, P_REFS), klines(c.sym, 'W', 54, P_REFS)]);
-      c.refs = {w1: refAt(k4, at - 7*864e5, 4*3600e3), mo1: refAt(k4, at - 30*864e5, 4*3600e3), y1: refAt(kw, at - 365*864e5, 7*864e5), at};
+      const [kd, kw] = await Promise.all([klines(c.sym, 'D', 32, P_REFS), klines(c.sym, 'W', 54, P_REFS)]);
+      c.refs = {w1: refAt(kd, at - 7*864e5, 864e5), mo1: refAt(kd, at - 30*864e5, 864e5), y1: refAt(kw, at - 365*864e5, 7*864e5), at};
       computeChanges(c, Date.now());
     }catch(e){ if(e instanceof FatalErr) throw e; }
     done++; refsProg = done/list.length;
@@ -289,10 +292,16 @@ async function oiUpdate(list){
 /* ====================== setupi ====================== */
 let CTX = {btc: null};
 let ewBusy = false, ewAt = 0, ewNextAt = 0, ewTimer = null, ewProg = 0;
+const EW_POOL = IS_MOBILE ? 6 : 10;                                 // koliko coinova se analizira u isto vreme
 const SETUP_SHORT = {1: '5W', 2: 'Setup 2', 3: 'Setup 3'};
 const SETUP_NAME = {1: 'Kraj impulsa (5 talasa)', 2: 'Ulaz u talas 3', 3: 'Ulaz u talas 5'};
 function ewTargets(){
-  return [...COINS.values()].filter(c => S.ewAll ? (!c.delist && !c.excl && c.ageD >= S.minAgeDays) : c.liquid);
+  if(S.ewAll) return [...COINS.values()].filter(c => !c.delist && !c.excl && c.ageD >= S.minAgeDays);
+  const liq = [...COINS.values()].filter(c => c.liquid).sort((a,b) => b.turn - a.turn);
+  if(!(S.ewMax > 0) || liq.length <= S.ewMax) return liq;
+  const top = liq.slice(0, S.ewMax), set = new Set(top);
+  for(const c of liq) if(!set.has(c) && c.setupPrio > 0) top.push(c);             // ne gubi setup koji je već nađen
+  return top;
 }
 function formUpdate(k, price){
   const b = k[k.length-1]; if(!b || !(price > 0)) return;
@@ -302,7 +311,8 @@ function mergeK(old, fresh){
   if(!old || !old.length) return fresh;
   if(!fresh.length) return old;
   const t0 = fresh[0].t;
-  return old.filter(b => b.t < t0).concat(fresh);
+  const m = old.filter(b => b.t < t0).concat(fresh);
+  return m.length > 1200 ? m.slice(-1200) : m;
 }
 async function lowerK(c, tf){
   const low = TF[tf].low, lowMs = TF[low].min*60e3, cache = c.low[low];
@@ -345,6 +355,7 @@ async function ewCoin(c, force){
   multiCount(out);
   c.setups = out; c.ewAt = Date.now();
   rankCoin(c);
+  if(!(c.setupPrio > 0)){ c.low = {}; c.ind = {}; }                    // memorija: čuva se samo za coinove sa setupom
 }
 function multiCount(list){
   const byTf = {};
@@ -359,18 +370,22 @@ function multiCount(list){
   }
 }
 async function ewCycle(force = false){
-  if(ewBusy) return;
+  if(SAFE || ewBusy) return;
   if(cooling()){ scheduleEW(); return; }
   ewBusy = true; ewProg = 0; renderStatus();
   try{
     await btcUpdate();
-    const list = ewTargets();
+    const list = ewTargets().sort((a,b) => (b.setupPrio > 0) - (a.setupPrio > 0) || b.turn - a.turn);   // prvo coinovi sa setupom
     const oiP = oiUpdate(list);
-    let done = 0;
-    await Promise.all(list.map(async c => {
-      try{ await ewCoin(c, force); }catch(e){ if(e instanceof FatalErr) throw e; }
-      done++; ewProg = done/list.length; if(done % 10 === 0) renderStatus();
-    }));
+    let done = 0, next = 0;
+    const worker = async () => {                                     // nekoliko coinova odjednom: memorija ostaje mala
+      while(next < list.length){
+        const c = list[next++];
+        try{ await ewCoin(c, force); }catch(e){ if(e instanceof FatalErr) throw e; }
+        done++; ewProg = done/list.length; if(done % 10 === 0) renderStatus();
+      }
+    };
+    await Promise.all(Array.from({length: Math.min(EW_POOL, list.length)}, worker));
     await oiP;
     ewAt = Date.now();
     for(const c of COINS.values()) rankCoin(c);
@@ -390,6 +405,7 @@ function scheduleEW(){
 let focusTimer = null;
 async function focusLoop(){
   clearTimeout(focusTimer);
+  if(SAFE) return;
   try{
     if((!document.hidden || S.bgRun) && !cooling()){
       const list = [...COINS.values()].filter(c => c.setups.some(x => x.setup === 1 && x.phase === 'A' && x.prio > 0)).slice(0, 15);
@@ -478,12 +494,20 @@ function renderStatus(){
   const parts = [];
   if(cooling()) parts.push(`Pauza zbog Bybita do ${hhmm(coolUntil)}`);
   else parts.push(pausedHidden ? 'Pauza (u pozadini)' : lastPoll ? `Uživo · cene ${hhmmss(lastPoll)}` : 'Povezujem…');
-  if(ewBusy) parts.push(`setupi ${Math.round(ewProg*100)}%`);
-  else if(ewAt) parts.push(`setupi ${hhmm(ewAt)}, sledeće ${hhmm(ewNextAt)}`);
-  if(!seedDone && COINS.size) parts.push(`istorija ${Math.round(seedProg*100)}%`);
-  else if(refsRun) parts.push(`1W/1M/1Y ${Math.round(refsProg*100)}%`);
+  if(SAFE) parts.push('bezbedni režim');
+  else {
+    if(ewBusy) parts.push(`setupi ${Math.round(ewProg*100)}%`);
+    else if(ewAt) parts.push(`setupi ${hhmm(ewAt)}, sledeće ${hhmm(ewNextAt)}`);
+    if(!seedDone && COINS.size) parts.push(`istorija ${Math.round(seedProg*100)}%`);
+    else if(refsRun) parts.push(`1W/1M/1Y ${Math.round(refsProg*100)}%`);
+  }
   $('#liveTxt').textContent = parts.join(' · ');
-  setProg(ewBusy ? ewProg : !seedDone ? seedProg : refsRun ? refsProg : 0);
+  setProg(SAFE ? 0 : ewBusy ? ewProg : !seedDone ? seedProg : refsRun ? refsProg : 0);
+  bootDone();
+}
+/* čuvar pokretanja: prvo učitavanje je prošlo bez gašenja */
+function bootDone(){
+  if(window.EWS_OK && lastPoll && (SAFE || (ewAt && seedDone && !refsRun && !ewBusy))) window.EWS_OK();
 }
 function showErr(e){ console.error(e); $('#err').textContent = e && e.message ? e.message : String(e); }
 function clearErr(){ $('#err').textContent = ''; }
@@ -584,7 +608,9 @@ function renderBest(force){
   const box = $('#best');
   box.querySelectorAll('details.bd').forEach(d => { if(d.open) OPEN_CARDS.add(d.dataset.id); else OPEN_CARDS.delete(d.dataset.id); });
   const nSet = [...COINS.values()].filter(c => c.setupPrio > 0).length;
-  $('#bestInfo').textContent = ewAt ? `${nSet} sa setupom · ${list.length} prikazano` : 'Tražim setupe…';
+  const nLiq = S.ewMax > 0 && !S.ewAll ? [...COINS.values()].filter(c => c.liquid).length : 0;
+  $('#bestInfo').textContent = (ewAt ? `${nSet} sa setupom · ${list.length} prikazano` : 'Tražim setupe…')
+    + (nLiq > S.ewMax ? ` · setupi samo na ${S.ewMax} od ${nLiq} likvidnih (Podešavanja)` : '');
   box.innerHTML = list.length ? list.map(c => c.best && c.setupPrio >= Math.max(moverPrio(c), oiPrio(c)) ? setupCard(c, c.best, true) : moverCard(c)).join('')
     : `<div class="empty">${ewAt ? 'Trenutno nema setupa ni velikih pomeranja. Skener nastavlja da prati.' : 'Skener traži setupe…'}</div>`;
 }
@@ -1059,6 +1085,7 @@ const SET_FIELDS = [
   {k:'minStopPct', l:'Najmanji stop (%)', t:'num', step:0.05},
   {k:'pollSec', l:'Osvežavanje cena', t:'sel', opts:[[5,'svakih 5 s'],[10,'svakih 10 s'],[30,'svakih 30 s'],[60,'svakog minuta']]},
   {k:'bgRun', l:'Radi i kad je kartica u pozadini (za alerte na računaru)', t:'chk'},
+  {k:'ewMax', l:'Setupi se traže na', t:'sel', opts:[[0,'svim likvidnim coinovima'],[120,'120 najprometnijih likvidnih'],[60,'60 najprometnijih likvidnih (slab telefon)']]},
   {k:'ewAll', l:'Setupi i za nelikvidne coinove (mnogo više zahteva)', t:'chk'},
   {k:'exclude', l:'Isključi coinove (zarezom)', t:'text'},
   {k:'tvMode', l:'TradingView otvara', t:'sel', opts:[['app','aplikaciju'],['web','browser']]},
@@ -1154,10 +1181,24 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
+function initSafe(){
+  if(!SAFE) return;
+  $('#safeBar').hidden = false; $('#bestSec').hidden = true; $('#refreshBtn').hidden = true;
+  $('#safeTxt').textContent = window.EWS_SAFE_WHY === 'auto'
+    ? 'Bezbedni režim: skener se dva puta zaredom ugasio dok se učitavao, pa sada radi samo tabela cena i alerti za pomeranja, bez setupa.'
+    : 'Bezbedni režim: radi samo tabela cena i alerti za pomeranja, bez setupa.';
+  $('#safeExit').onclick = () => {
+    if(window.EWS_SAFE_WHY === 'auto' && (S.ewAll || !(S.ewMax > 0) || S.ewMax > 60)){ S.ewAll = false; S.ewMax = 60; saveS(); }   // sledeći pokušaj lakši
+    try{ localStorage.removeItem('ews6.safeMode'); localStorage.setItem('ews6.boot', JSON.stringify({n: 0, t: Date.now(), ok: true})); }catch(e){}
+    location.href = location.pathname;
+  };
+}
 function init(){
+  window.EWS_STARTED = true;
+  initSafe();
   renderSettings(); renderAlertsUI(); renderAlog(); bindAlertsUI(); bindSettings(); bindTable(); buildHead();
   initSW();
-  $('#refreshBtn').onclick = () => { if(cooling()){ showErr(new FatalErr(coolMsg())); return; } if(!ewBusy) ewCycle(true); };
+  $('#refreshBtn').onclick = () => { if(SAFE) return; if(cooling()){ showErr(new FatalErr(coolMsg())); return; } if(!ewBusy) ewCycle(true); };
   setInterval(() => { if((!document.hidden || S.bgRun) && !cooling()){ if(refsAt && Date.now() - refsAt > REF_TTL) refsAll().catch(showErr); if(instAt && Date.now() - instAt > 6*3600e3) loadInstruments().catch(() => {}); } }, 10*60e3);
   setInterval(renderStatus, 5000);
   start();
@@ -1178,6 +1219,7 @@ async function start(){
     for(const c of COINS.values()){ computeChanges(c, Date.now()); rankCoin(c); }
     renderTable(); renderStatus();
     pollTimer = setTimeout(pollLoop, S.pollSec*1000);
+    if(SAFE){ moverArm(); return; }                                  // bezbedni režim: samo cene
     ewCycle(true);
     seedAll().catch(showErr);
     if(!fresh) refsAll().catch(showErr);

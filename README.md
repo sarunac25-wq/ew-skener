@@ -65,7 +65,14 @@ Alerti se šalju samo dok je skener otvoren negde. Za 24/7 ga drži otvorenog na
 - **Računar:** dvaput klikni na `ew-skener.html`. Ako browser blokira pozive, pokreni `python3 serve.py` (Windows: `py serve.py`).
 - Ako dobiješ grešku „Nema odgovora od Bybita“, napravi Cloudflare Worker iz `cloudflare-worker.js` i upiši njegovu adresu u Podešavanja → API adresa.
 
+## Ako se skener ne otvara (crn ili prazan ekran)
+1. Zatvori karticu na X i otvori link ponovo direktno u Brave-u, ne iz Telegrama ili ntfy-ja.
+2. Ako je i dalje crno: `https://sarunac25-wq.github.io/ew-skener/dijagnostika.html`. Jednim otvaranjem proverava Bybit, skripte, memoriju i brzinu telefona, i nudi brisanje privremenih podataka. Dugme „Kopiraj izveštaj“ daje tekst bez tokena i ntfy teme.
+3. Bezbedni režim (samo tabela cena i alerti za pomeranja): `…/ew-skener.html?safe=1`.
+4. Ako se skener dva puta zaredom ugasi dok se učitava, treće otvaranje samo prelazi u bezbedni režim. Dugme „Pokreni pun skener“ vraća pun režim, ali setupe traži samo na 60 najprometnijih coinova. Vrati na sve likvidne u Podešavanjima kad proveriš da telefon to podnosi.
+
 ## Granice
 - Count je heuristika. Glavni i alternativni count i strukturu potvrdi na TradingView-u (zlatno pravilo 1).
-- Skener poštuje Bybitovo ograničenje (najviše 400 zahteva u 5 s, granica je 600).
-- Prvo učitavanje svih coinova šalje oko 2500 zahteva i traje oko pola minuta do minut.
+- Skener poštuje Bybitovo ograničenje (najviše 250 zahteva u 5 s, granica je 600). Posle Bybitove blokade (403) čeka 11 minuta pre novog pokušaja.
+- Setupi se traže na svim likvidnim coinovima, i na telefonu. Na slabom telefonu Podešavanja → „Setupi se traže na“ smanjuju to na 120 ili 60 najprometnijih; tada „Najbolje sada“ piše koliko je coinova preskočeno. Coin koji već ima setup ostaje praćen i kad ispadne iz tog broja. Tabela cena i alerti za pomeranja uvek pokrivaju sve coinove.
+- Prvo učitavanje na telefonu traje oko pola minuta do dva minuta, zavisno od telefona i interneta.

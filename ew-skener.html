@@ -5,6 +5,28 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#11151a">
 <title>EW Skener</title>
+<script>
+/* Čuvar pokretanja: ako se skener dva puta zaredom ugasi dok se učitava, treće otvaranje ide u bezbedni režim (samo cene) */
+(function(){
+  var K = 'ews6.boot', now = Date.now(), q = location.search, b = null, ls = null;
+  try{ ls = window.localStorage; b = JSON.parse(ls.getItem(K) || 'null'); }catch(e){}
+  var n = (b && !b.ok && now - b.t < 15*60e3) ? (b.n || 0) + 1 : 1;
+  var boot = {n: n, t: now, ok: false};
+  var force = /[?&]safe=1/.test(q), off = /[?&]safe=0/.test(q);
+  var sticky = false; try{ sticky = ls && ls.getItem('ews6.safeMode') === '1'; }catch(e){}
+  if(n >= 3 && !off){ sticky = true; try{ ls.setItem('ews6.safeMode', '1'); }catch(e){} }
+  window.EWS_SAFE = force || (sticky && !off);
+  window.EWS_SAFE_WHY = force ? 'link' : sticky ? 'auto' : '';
+  window.EWS_BOOT = boot;
+  function save(){ try{ ls.setItem(K, JSON.stringify(boot)); }catch(e){} }
+  window.EWS_OK = function(){ if(!boot.ok){ boot.ok = true; save(); } };
+  save();
+  addEventListener('pagehide', window.EWS_OK);
+  document.addEventListener('visibilitychange', function(){ if(document.hidden) window.EWS_OK(); });
+  setTimeout(window.EWS_OK, 240e3);
+  setTimeout(function(){ if(!window.EWS_STARTED){ var d = document.getElementById('bootHelp'); if(d) d.hidden = false; } }, 12e3);
+})();
+</script>
 <style>
 /* Raspored: telefon prvo (jedna kolona); na širem ekranu „Najbolje sada“ i alerti levo, tabela desno */
 :root{
@@ -63,6 +85,7 @@ h4{font-size:13px;margin:8px 0 4px}
 .pos{color:var(--up)}.neg{color:var(--down)}
 .err{background:var(--downbg);color:var(--down);border-radius:10px;padding:10px 12px;font-weight:600;grid-column:1/-1}
 .err:empty{display:none}
+.note{background:var(--warnbg);color:var(--warn);border-radius:10px;padding:10px 12px;font-weight:600;grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .empty{color:var(--muted);padding:8px 0}
 .pill{font-size:12px;font-weight:700;border-radius:99px;padding:2px 9px;white-space:nowrap}
 .pill.long{background:var(--upbg);color:var(--up)}.pill.short{background:var(--downbg);color:var(--down)}
@@ -199,6 +222,8 @@ label.chk input{margin-top:3px;flex:none}
 
 <main class="wrap">
   <div class="err" id="err" role="alert"></div>
+  <div class="note" id="bootHelp" hidden>Skener se ne pokreće. <a class="btn" href="ew-skener.html?safe=1">Bezbedni režim</a> <a class="btn" href="dijagnostika.html">Dijagnostika</a> <a class="btn" href="ew-skener.html">Probaj ponovo</a></div>
+  <div class="note" id="safeBar" hidden><span id="safeTxt">Bezbedni režim: radi samo tabela cena i alerti za pomeranja.</span> <button id="safeExit">Pokreni pun skener</button> <a class="btn" href="dijagnostika.html">Dijagnostika</a></div>
 
   <section class="card" id="btcSec">
     <div id="btc" class="btc muted small">BTC kontekst se učitava…</div>
@@ -280,7 +305,8 @@ label.chk input{margin-top:3px;flex:none}
     </details>
   </section>
 </main>
-<script src="js/engine.js?v=8"></script>
-<script src="js/app.js?v=8"></script>
+<noscript><div class="wrap"><div class="err">Skener traži JavaScript. Uključi ga u browseru za ovu stranicu.</div></div></noscript>
+<script src="js/engine.js?v=9"></script>
+<script src="js/app.js?v=9"></script>
 </body>
 </html>
