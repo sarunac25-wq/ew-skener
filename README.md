@@ -65,6 +65,15 @@ Alerti se šalju samo dok je skener otvoren negde. Za 24/7 ga drži otvorenog na
 - **Računar:** dvaput klikni na `ew-skener.html`. Ako browser blokira pozive, pokreni `python3 serve.py` (Windows: `py serve.py`).
 - Ako dobiješ grešku „Nema odgovora od Bybita“, napravi Cloudflare Worker iz `cloudflare-worker.js` i upiši njegovu adresu u Podešavanja → API adresa.
 
+## IronFox
+- Da se svi linkovi (ntfy, Telegram, ovaj chat) otvaraju u IronFox-u, postavi ga kao podrazumevani browser: Android Podešavanja → Aplikacije → Podrazumevane aplikacije → Browser → IronFox. U Telegramu isključi njegov ugrađeni browser, inače Telegram otvara linkove u sebi.
+- Prenos podešavanja: u starom browseru otvori Podešavanja → „Prenos u drugi browser“ → „Kopiraj kod i otvori u IronFox-u“ (isto dugme je i na `dijagnostika.html`). U IronFox-u nalepi kod u traku na vrhu skenera. Kod nosi i Telegram token i ntfy temu, ne šalji ga nikome.
+- Skener drži otvoren samo u jednom browseru, inače alerti stižu duplo i ntfy kvota se troši duplo brže.
+- IronFox po defaultu gasi JIT. Skener radi i bez njega: u Firefox-u 162 bez JIT-a računanje je 3 do 4 puta sporije, a učitavanje traje isto, jer ga ograničava broj zahteva ka Bybitu. JIT se uključuje u IronFox podešavanjima → Security, uz nešto slabiju zaštitu browsera.
+- IronFox po defaultu blokira obaveštenja sajtova. Alerti stižu preko ntfy-ja i Telegrama, oni ne zavise od browsera.
+- IronFox po defaultu ne da sajtovima da otvaraju druge aplikacije. Ako dugme za TradingView ne otvori aplikaciju, dozvoli to u podešavanjima IronFox-a ili u skeneru stavi Podešavanja → „TradingView otvara“ → „browser“.
+- Ako IronFox lažira vremensku zonu (UTC), skener računa vreme alerta i pregleda po beogradskom vremenu.
+
 ## Ako se skener ne otvara (crn ili prazan ekran)
 1. Zatvori karticu na X i otvori link ponovo direktno u Brave-u, ne iz Telegrama ili ntfy-ja.
 2. Ako je i dalje crno: `https://sarunac25-wq.github.io/ew-skener/dijagnostika.html`. Jednim otvaranjem proverava Bybit, skripte, memoriju i brzinu telefona, i nudi brisanje privremenih podataka. Dugme „Kopiraj izveštaj“ daje tekst bez tokena i ntfy teme.

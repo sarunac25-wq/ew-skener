@@ -86,6 +86,9 @@ h4{font-size:13px;margin:8px 0 4px}
 .err{background:var(--downbg);color:var(--down);border-radius:10px;padding:10px 12px;font-weight:600;grid-column:1/-1}
 .err:empty{display:none}
 .note{background:var(--warnbg);color:var(--warn);border-radius:10px;padding:10px 12px;font-weight:600;grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+textarea{display:block;width:100%;margin-top:8px;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:7px 9px;font:12px/1.4 ui-monospace,Menlo,Consolas,monospace;resize:vertical;min-width:0}
+.note textarea{flex-basis:100%;margin-top:0}
+.note>span{flex:1 1 220px}
 .empty{color:var(--muted);padding:8px 0}
 .pill{font-size:12px;font-weight:700;border-radius:99px;padding:2px 9px;white-space:nowrap}
 .pill.long{background:var(--upbg);color:var(--up)}.pill.short{background:var(--downbg);color:var(--down)}
@@ -223,6 +226,7 @@ label.chk input{margin-top:3px;flex:none}
 <main class="wrap">
   <div class="err" id="err" role="alert"></div>
   <div class="note" id="bootHelp" hidden>Skener se ne pokreće. <a class="btn" href="ew-skener.html?safe=1">Bezbedni režim</a> <a class="btn" href="dijagnostika.html">Dijagnostika</a> <a class="btn" href="ew-skener.html">Probaj ponovo</a></div>
+  <div class="note" id="importBar" hidden><span>Prvi put u ovom browseru. Ako skener već koristiš u drugom browseru (npr. Brave), tamo otvori Podešavanja → Prenos u drugi browser → Kopiraj kod, pa ga nalepi ovde.</span><textarea id="importIn" rows="2" placeholder="Nalepi kod (počinje sa EWS1.)" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea><button id="importGo">Uvezi</button><button id="importNo">Ne treba</button><span class="small" id="importMsg" aria-live="polite"></span></div>
   <div class="note" id="safeBar" hidden><span id="safeTxt">Bezbedni režim: radi samo tabela cena i alerti za pomeranja.</span> <button id="safeExit">Pokreni pun skener</button> <a class="btn" href="dijagnostika.html">Dijagnostika</a></div>
 
   <section class="card" id="btcSec">
@@ -302,11 +306,16 @@ label.chk input{margin-top:3px;flex:none}
       <p class="small muted" id="ewTfInfo"></p>
       <div class="settings" id="settings"></div>
       <div class="row" style="margin-top:10px"><button id="resetSettings">Vrati podrazumevano</button></div>
+      <h3>Prenos u drugi browser (npr. IronFox)</h3>
+      <p class="small muted">Kod nosi sva podešavanja skenera, i Telegram token, ntfy temu i WhatsApp ključ. Nalepi ga samo u svoj skener i ne šalji ga nikome.</p>
+      <div class="row"><button id="xferCopy">Kopiraj kod</button><button id="xferIron" hidden>Kopiraj kod i otvori u IronFox-u</button></div>
+      <textarea id="xferIn" rows="3" placeholder="Ovde nalepi kod iz drugog browsera (počinje sa EWS1.)" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
+      <div class="row"><button id="xferImport">Uvezi kod</button><span class="small" id="xferMsg" aria-live="polite"></span></div>
     </details>
   </section>
 </main>
 <noscript><div class="wrap"><div class="err">Skener traži JavaScript. Uključi ga u browseru za ovu stranicu.</div></div></noscript>
-<script src="js/engine.js?v=9"></script>
-<script src="js/app.js?v=9"></script>
+<script src="js/engine.js?v=10"></script>
+<script src="js/app.js?v=10"></script>
 </body>
 </html>

@@ -12,9 +12,21 @@ const LS = {
 };
 const SAFE = !!window.EWS_SAFE;                                     // bezbedni režim: samo cene (vidi čuvar u ew-skener.html)
 const UA = navigator.userAgent, IS_ANDROID = /Android/i.test(UA), IS_MOBILE = /Android|iPhone|iPad|Mobile/i.test(UA);
-const todayKey = () => { const d = new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); };
-const hhmm = t => new Date(t).toLocaleTimeString('sr-RS', {hour:'2-digit', minute:'2-digit'});
-const hhmmss = t => new Date(t).toLocaleTimeString('sr-RS', {hour:'2-digit', minute:'2-digit', second:'2-digit'});
+const IS_GECKO = /Firefox\/\d+/.test(UA);                             // Firefox, IronFox
+/* Vreme: ako browser krije zonu (IronFox „Spoof timezone to UTC“), računa se po beogradskom vremenu */
+const TZ = (() => { try{ const z = Intl.DateTimeFormat().resolvedOptions().timeZone; return !z || /^(Etc\/)?(UTC|GMT|UCT|Universal|Zulu)$/i.test(z) ? 'Europe/Belgrade' : z; }catch(e){ return undefined; } })();
+const TZF = (() => { try{ return new Intl.DateTimeFormat('en-GB', {timeZone: TZ, year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', second:'2-digit', hourCycle:'h23'}); }catch(e){ return null; } })();
+function tzParts(t){
+  const d = new Date(t);
+  if(!TZF) return {y: d.getFullYear(), mo: d.getMonth()+1, d: d.getDate(), h: d.getHours(), mi: d.getMinutes(), s: d.getSeconds()};
+  const o = {}; for(const p of TZF.formatToParts(d)) o[p.type] = p.value;
+  return {y: +o.year, mo: +o.month, d: +o.day, h: +o.hour % 24, mi: +o.minute, s: +o.second};
+}
+const dayKey = t => { const p = tzParts(t); return p.y+'-'+String(p.mo).padStart(2,'0')+'-'+String(p.d).padStart(2,'0'); };
+const todayKey = () => dayKey(Date.now());
+const nowMin = () => { const p = tzParts(Date.now()); return p.h*60 + p.mi + p.s/60; };        // minuta od ponoći (lokalno)
+const hhmm = t => new Date(t).toLocaleTimeString('sr-RS', {hour:'2-digit', minute:'2-digit', timeZone: TZ});
+const hhmmss = t => new Date(t).toLocaleTimeString('sr-RS', {hour:'2-digit', minute:'2-digit', second:'2-digit', timeZone: TZ});
 const grp = n => n == null || !isFinite(n) ? '–' : String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 const symList = str => (str || '').split(/[,;\s]+/).map(s => s.trim().toUpperCase().replace(/\.P$/, '')).filter(Boolean).map(s => s.endsWith('USDT') ? s : s + 'USDT');
 
@@ -55,6 +67,7 @@ function merge(base, over){
   }
   return o;
 }
+const FRESH = (() => { try{ return localStorage.getItem('ews6.settings') === null; }catch(e){ return false; } })();   // prvi put u ovom browseru
 let S = merge(DEF, LS.get('settings', {}));
 const saveS = () => LS.set('settings', S);
 let NEWS = LS.get('news', {date: '', times: ''});
@@ -860,7 +873,7 @@ function toast(item){
   setTimeout(() => el.remove(), item.lvl >= 3 ? 45e3 : 10e3);
 }
 function renderAlog(){
-  const n = ALOG.filter(a => new Date(a.t).toDateString() === new Date().toDateString()).length;
+  const tk = todayKey(), n = ALOG.filter(a => dayKey(a.t) === tk).length;
   $('#alCount').textContent = n ? n : '';
   $('#alog').innerHTML = ALOG.length ? ALOG.slice(0, 40).map(a => `<div class="al lvl${a.lvl}"><time>${hhmm(a.t)}</time><div><b>${esc(a.title)}</b><span>${esc(a.body).replace(/\n/g, ' · ')}</span>${a.url ? ` <a href="${esc(a.url)}" target="_blank" rel="noopener">otvori</a>` : ''}</div></div>`).join('')
     : '<div class="empty">Još nema alerta.</div>';
@@ -970,10 +983,9 @@ function parseTimes(str){
 function newsAlerts(){
   if(!S.al.news) return;
   if(NEWS.date !== todayKey()){ NEWS = {date: todayKey(), times: ''}; LS.set('news', NEWS); $('#newsTimes').value = ''; }
-  const now = new Date();
+  const now = nowMin();
   for(const t of parseTimes(NEWS.times)){
-    const T = new Date(now); T.setHours(t.h, t.m, 0, 0);
-    const diff = (T - now)/60000;
+    const diff = t.h*60 + t.m - now;
     if(diff <= 30 && diff > -5 && !seen('N|' + NEWS.date + '|' + t.s, 24*3600e3)){
       mark('N|' + NEWS.date + '|' + t.s); saveSeen();
       notify(2, `📰 Vest u ${t.s}`, 'Pravilo: ne otvaraš trejd 30 min pre i posle važne vesti.', null, 'N');
@@ -982,10 +994,9 @@ function newsAlerts(){
 }
 function digestCheck(){
   if(!S.al.digest || !ewAt) return;
-  const now = new Date();
+  const now = nowMin();
   for(const t of parseTimes(S.digestTimes)){
-    const T = new Date(now); T.setHours(t.h, t.m, 0, 0);
-    const diff = (now - T)/60000, key = 'D|' + todayKey() + '|' + t.s;
+    const diff = now - (t.h*60 + t.m), key = 'D|' + todayKey() + '|' + t.s;
     if(diff >= 0 && diff <= 30 && !seen(key, 24*3600e3)){ mark(key); saveSeen(); sendDigest(t.s); }
   }
 }
@@ -1027,7 +1038,7 @@ function renderAlertsUI(){
 function notifState(){
   const el = $('#notifState');
   if(!('Notification' in window)){ el.textContent = 'Ovaj browser ne podržava obaveštenja.'; return; }
-  el.textContent = Notification.permission === 'granted' ? (S.al.notif ? 'Uključeno.' : 'Dozvoljeno, isključeno.') : Notification.permission === 'denied' ? 'Blokirano u podešavanjima browsera.' : '';
+  el.textContent = Notification.permission === 'granted' ? (S.al.notif ? 'Uključeno.' : 'Dozvoljeno, isključeno.') : Notification.permission === 'denied' ? (IS_GECKO ? 'Blokirano. IronFox po defaultu blokira obaveštenja sajtova: dozvoli ih za ovaj sajt u podešavanjima IronFox-a ili se osloni na ntfy.' : 'Blokirano u podešavanjima browsera.') : '';
   $('#notifBtn').textContent = S.al.notif && Notification.permission === 'granted' ? 'Isključi obaveštenja browsera' : 'Uključi obaveštenja browsera';
 }
 function bindAlertsUI(){
@@ -1181,6 +1192,47 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
+/* ====================== prenos podešavanja u drugi browser (npr. IronFox) ====================== */
+const IRONFOX_PKG = 'org.ironfoxoss.ironfox';
+function exportCode(){
+  return 'EWS1.' + btoa(unescape(encodeURIComponent(JSON.stringify({v: 1, at: Date.now(), settings: S, news: NEWS}))));
+}
+function importCode(code){
+  const m = String(code || '').replace(/\s+/g, '').match(/EWS1\.([A-Za-z0-9+/=]+)/);
+  if(!m) throw new Error('To nije kod skenera: kod počinje sa EWS1.');
+  let d = null; try{ d = JSON.parse(decodeURIComponent(escape(atob(m[1])))); }catch(e){}
+  if(!d || d.v !== 1 || !d.settings || typeof d.settings !== 'object') throw new Error('Kod je oštećen. Kopiraj ga ponovo, ceo.');
+  S = merge(DEF, d.settings); saveS();
+  if(d.news && d.news.date === todayKey()){ NEWS = {date: d.news.date, times: String(d.news.times || '')}; LS.set('news', NEWS); }
+  LS.set('importAsked', 1);
+  return `Uvezeno: Telegram ${S.tg.token && S.tg.chat ? '✓' : '—'}, ntfy ${S.ntfy.topic ? '✓ (' + S.ntfy.topic + ')' : '—'}, WhatsApp ${S.wa.key ? '✓' : '—'}. Zatvori skener u starom browseru, inače alerti stižu duplo.`;
+}
+function ironfoxUrl(){
+  const path = location.pathname.replace(/[^/]*$/, '') + 'ew-skener.html';
+  return `intent://${location.host}${path}#Intent;scheme=${location.protocol.replace(':', '')};package=${IRONFOX_PKG};S.browser_fallback_url=${encodeURIComponent('https://ironfoxoss.org/download/')};end`;
+}
+function copyText(txt, ta){                                         // clipboard, a ako ne može: označi tekst za ručno kopiranje
+  const manual = () => { if(!ta) return false; ta.value = txt; ta.focus(); ta.select(); try{ return document.execCommand('copy'); }catch(e){ return false; } };
+  try{ if(navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(txt).then(() => true, () => manual()); }catch(e){}
+  return Promise.resolve(manual());
+}
+function bindXfer(){
+  const msg = t => { $('#xferMsg').textContent = t; };
+  $('#xferIron').hidden = !(IS_ANDROID && !IS_GECKO);
+  $('#xferCopy').onclick = () => copyText(exportCode(), $('#xferIn')).then(ok => msg(ok ? 'Kod je kopiran. U drugom browseru ga nalepi u traku na vrhu skenera ili ovde u Podešavanjima.' : 'Kopiranje nije uspelo: kod je u polju ispod, označi ga i kopiraj ručno.'));
+  $('#xferIron').onclick = () => copyText(exportCode(), $('#xferIn')).then(ok => {
+    if(!ok){ msg('Kopiranje nije uspelo: kod je u polju ispod, kopiraj ga ručno pa dodirni dugme ponovo.'); return; }
+    msg('Kod je kopiran. Otvaram IronFox: tamo ga nalepi u traku na vrhu skenera.');
+    setTimeout(() => { location.href = ironfoxUrl(); }, 400);
+  });
+  $('#xferImport').onclick = () => { try{ msg(importCode($('#xferIn').value) + ' Učitavam ponovo…'); setTimeout(() => location.reload(), 2500); }catch(e){ msg(e.message); } };
+  if(FRESH && !LS.get('importAsked', 0) && !SAFE){
+    const bar = $('#importBar'), m2 = t => { $('#importMsg').textContent = t; };
+    bar.hidden = false;
+    $('#importGo').onclick = () => { try{ m2(importCode($('#importIn').value) + ' Učitavam ponovo…'); setTimeout(() => location.reload(), 2500); }catch(e){ m2(e.message); } };
+    $('#importNo').onclick = () => { LS.set('importAsked', 1); bar.hidden = true; };
+  }
+}
 function initSafe(){
   if(!SAFE) return;
   $('#safeBar').hidden = false; $('#bestSec').hidden = true; $('#refreshBtn').hidden = true;
@@ -1196,7 +1248,7 @@ function initSafe(){
 function init(){
   window.EWS_STARTED = true;
   initSafe();
-  renderSettings(); renderAlertsUI(); renderAlog(); bindAlertsUI(); bindSettings(); bindTable(); buildHead();
+  renderSettings(); renderAlertsUI(); renderAlog(); bindAlertsUI(); bindSettings(); bindTable(); buildHead(); bindXfer();
   initSW();
   $('#refreshBtn').onclick = () => { if(SAFE) return; if(cooling()){ showErr(new FatalErr(coolMsg())); return; } if(!ewBusy) ewCycle(true); };
   setInterval(() => { if((!document.hidden || S.bgRun) && !cooling()){ if(refsAt && Date.now() - refsAt > REF_TTL) refsAll().catch(showErr); if(instAt && Date.now() - instAt > 6*3600e3) loadInstruments().catch(() => {}); } }, 10*60e3);

@@ -71,6 +71,14 @@ textarea{width:100%;min-height:120px;font:12px/1.4 ui-monospace,Menlo,Consolas,m
   </section>
 
   <section class="card">
+    <h2>Prenos u IronFox ili drugi browser</h2>
+    <p class="small muted">Kod nosi sva podešavanja skenera, i Telegram token, ntfy temu i WhatsApp ključ. Nalepi ga samo u svoj skener i ne šalji ga nikome.</p>
+    <div class="row"><button id="xCopy">Kopiraj podešavanja</button><button id="xIron" hidden>Kopiraj i otvori skener u IronFox-u</button></div>
+    <p class="small" id="xMsg" aria-live="polite"></p>
+    <textarea id="xCode" readonly hidden></textarea>
+  </section>
+
+  <section class="card">
     <h2>Popravke</h2>
     <p class="small muted">Prvo probaj „Obriši privremene podatke“. Podešavanja, Telegram, ntfy i WhatsApp ostaju.</p>
     <div class="row">
@@ -95,11 +103,14 @@ textarea{width:100%;min-height:120px;font:12px/1.4 ui-monospace,Menlo,Consolas,m
 <script>
 (function(){
   'use strict';
-  var VER = 'v9';
+  var VER = 'v10';
+  var UA = navigator.userAgent, FX = UA.match(/Firefox\/(\d+)/), GECKO = !!FX, ANDROID = /Android/i.test(UA);
+  var TZ = (function(){ try{ var z = Intl.DateTimeFormat().resolvedOptions().timeZone; return !z || /^(Etc\/)?(UTC|GMT|UCT|Universal|Zulu)$/i.test(z) ? 'Europe/Belgrade' : z; }catch(e){ return undefined; } })();
   var R = {};                                      // rezultati za izveštaj
+  var SLOW = /Firefox\/\d+/.test(navigator.userAgent) ? 1200 : 400;     // Firefox/IronFox računa sporije od Chromium-a
   function $(s){ return document.querySelector(s); }
   function esc(s){ return String(s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
-  function hm(t){ try{ return new Date(t).toLocaleString('sr-RS', {day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit'}); }catch(e){ return String(t); } }
+  function hm(t){ try{ return new Date(t).toLocaleString('sr-RS', {day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit', timeZone: TZ}); }catch(e){ return String(t); } }
   function dl(el, rows){ el.innerHTML = rows.map(function(r){ return '<dt>' + esc(r[0]) + '</dt><dd class="' + (r[2] || '') + '">' + esc(r[1]) + '</dd>'; }).join(''); }
   function stavki(n){ var d = n % 10, h = n % 100; return d === 1 && h !== 11 ? 'stavka' : d >= 2 && d <= 4 && (h < 12 || h > 14) ? 'stavke' : 'stavki'; }
   function lsGet(k){ try{ return localStorage.getItem(k); }catch(e){ return null; } }
@@ -112,13 +123,13 @@ textarea{width:100%;min-height:120px;font:12px/1.4 ui-monospace,Menlo,Consolas,m
     var ua = navigator.userAgent, m = ua.match(/Chrome\/(\d+)/), a = ua.match(/Android (\d+(\.\d+)?)/);
     var mem = navigator.deviceMemory, pm = performance && performance.memory;
     var ls = 'radi'; try{ localStorage.setItem('ews6.__t', '1'); localStorage.removeItem('ews6.__t'); }catch(e){ ls = 'NE radi (' + e.name + ')'; }
-    R.dev = {android: a ? a[1] : '-', chromium: m ? +m[1] : null, brave: !!navigator.brave, mem: mem || null, cores: navigator.hardwareConcurrency || null,
+    R.dev = {android: a ? a[1] : '-', chromium: m ? +m[1] : null, gecko: FX ? +FX[1] : null, brave: !!navigator.brave, mem: mem || null, cores: navigator.hardwareConcurrency || null,
              screen: screen.width + '×' + screen.height + ' @' + (window.devicePixelRatio || 1), online: navigator.onLine, ls: ls,
              heapLimitMB: pm && pm.jsHeapSizeLimit ? Math.round(pm.jsHeapSizeLimit/1048576) : null,
              notif: typeof Notification === 'undefined' ? 'nema' : ({granted: 'dozvoljene', denied: 'odbijene', 'default': 'nisu tražene'})[Notification.permission] || Notification.permission};
     var d = R.dev;
     dl($('#dev'), [
-      ['Browser', (d.brave ? 'Brave' : 'Chromium/drugi') + (d.chromium ? ' (Chromium ' + d.chromium + ')' : ''), d.chromium && d.chromium < 100 ? 'bad' : ''],
+      ['Browser', d.gecko ? 'Firefox/IronFox (Gecko ' + d.gecko + ')' : (d.brave ? 'Brave' : 'Chromium/drugi') + (d.chromium ? ' (Chromium ' + d.chromium + ')' : ''), (d.chromium && d.chromium < 100) || (d.gecko && d.gecko < 115) ? 'bad' : ''],
       ['Android', d.android],
       ['Memorija telefona', d.mem ? (d.mem >= 8 ? '8 GB ili više' : d.mem + ' GB') : 'nepoznato', d.mem && d.mem <= 3 ? 'warn' : ''],
       ['Jezgra', d.cores || 'nepoznato'],
@@ -126,7 +137,7 @@ textarea{width:100%;min-height:120px;font:12px/1.4 ui-monospace,Menlo,Consolas,m
       ['Internet', d.online ? 'ima' : 'NEMA', d.online ? 'ok' : 'bad'],
       ['Memorija za stranicu', d.heapLimitMB ? d.heapLimitMB + ' MB' : 'nepoznato'],
       ['Lokalno čuvanje', d.ls, d.ls === 'radi' ? 'ok' : 'bad'],
-      ['Notifikacije', d.notif]
+      ['Notifikacije', d.notif + (d.gecko && d.notif === 'odbijene' ? ' (IronFox ih blokira po defaultu; alerti i dalje stižu preko ntfy-ja)' : '')]
     ]);
     if(navigator.serviceWorker && navigator.serviceWorker.getRegistrations){
       navigator.serviceWorker.getRegistrations().then(function(rs){ R.dev.sw = rs.length; report(); }).catch(function(){});
@@ -158,7 +169,7 @@ textarea{width:100%;min-height:120px;font:12px/1.4 ui-monospace,Menlo,Consolas,m
   /* ---------- skripte skenera: stižu li i da li ih ovaj browser razume ---------- */
   function scripts(){
     R.js = {};
-    return Promise.all(['js/engine.js?v=9', 'js/app.js?v=9'].map(function(u){
+    return Promise.all(['js/engine.js?v=10', 'js/app.js?v=10'].map(function(u){
       var t0 = performance.now();
       return withTimeout(fetch(u, {cache: 'no-store'}), 20000).then(function(r){
         if(!r.ok) throw new Error('HTTP ' + r.status);
@@ -217,7 +228,7 @@ textarea{width:100%;min-height:120px;font:12px/1.4 ui-monospace,Menlo,Consolas,m
     }
     var js = R.js || {}, jsTxt = Object.keys(js).map(function(u){ var x = js[u]; return u.replace(/\?.*/, '') + ': ' + (x.err ? 'GREŠKA ' + x.err : (x.parse === 'ok' ? 'ok' : 'browser ne razume kod (' + x.parse + ')') + ', ' + x.kb + ' KB za ' + (x.ms/1000).toFixed(1) + ' s'); }).join(' · ');
     if(jsTxt) rows.push(['Skripte skenera', jsTxt, Object.keys(js).some(function(u){ return js[u].err || js[u].parse !== 'ok'; }) ? 'bad' : 'ok']);
-    if(R.bench != null) rows.push(['Brzina telefona', R.bench + ' ms (manje je bolje; preko 400 ms je spor telefon)', R.bench > 400 ? 'warn' : 'ok']);
+    if(R.bench != null) rows.push(['Brzina računanja', R.bench + ' ms (manje je bolje)', R.bench > SLOW ? 'warn' : 'ok']);
     dl($('#net'), rows);
     verdict(); report();
   }
@@ -229,13 +240,15 @@ textarea{width:100%;min-height:120px;font:12px/1.4 ui-monospace,Menlo,Consolas,m
     if(n.err && n.timeHttp == null) bad.push('Bybit se ne javlja sa ove mreže. Promeni mrežu ili isključi VPN.');
     else if(n.timeHttp === 403 || n.tickHttp === 403) bad.push('Bybit odbija ovu IP adresu (403). Ako je to privremena blokada, prođe za oko 10 minuta.');
     else if(n.tickHttp != null && !n.tickOk) bad.push('Bybit vraća grešku za cene (HTTP ' + n.tickHttp + ').');
-    Object.keys(js).forEach(function(u){ var x = js[u]; if(x.err) bad.push('Skripta ' + u.replace(/\?.*/, '') + ' se ne učitava: ' + x.err + '.'); else if(x.parse !== 'ok') bad.push('Browser je prestar za skener (' + x.parse + '). Ažuriraj Brave iz Play prodavnice.'); });
+    Object.keys(js).forEach(function(u){ var x = js[u]; if(x.err) bad.push('Skripta ' + u.replace(/\?.*/, '') + ' se ne učitava: ' + x.err + '.'); else if(x.parse !== 'ok') bad.push('Browser je prestar za skener (' + x.parse + '). Ažuriraj browser.'); });
     if(d.ls && d.ls !== 'radi') bad.push('Browser ne dozvoljava lokalno čuvanje. Isključi privatni režim za ovu stranicu.');
     if(a.boot && !a.boot.ok && a.boot.n >= 2) warn.push('Skener se gasio dok se učitavao. Mogući uzrok je premalo memorije: zatvori druge aplikacije, a ako se ponovi, u Podešavanjima skenera stavi „Setupi se traže na“ na 60 coinova.');
     if(a.safe) warn.push('Uključen je bezbedni režim (samo cene). Pun skener se pokreće dugmetom u skeneru ili linkom „Otvori skener“ ispod.');
     if(a.coolUntil) warn.push('Skener čeka do ' + hm(a.coolUntil) + ' jer ga je Bybit privremeno blokirao.');
     if(d.mem && d.mem <= 3) warn.push('Telefon ima ' + d.mem + ' GB memorije. Ako se skener gasi, u Podešavanjima stavi „Setupi se traže na“ na 60 coinova.');
-    if(R.bench > 400) warn.push('Telefon je spor (' + R.bench + ' ms): prvo traženje setupa može trajati i par minuta.');
+    if(R.bench > SLOW) warn.push(GECKO
+      ? 'Browser sporo računa (' + R.bench + ' ms). IronFox po defaultu gasi JIT: skener radi i bez njega, samo sporije računa. Uključuje se u IronFox podešavanjima → Security → Enable JavaScript Just-in-time Compilation (JIT), uz nešto slabiju zaštitu browsera.'
+      : 'Telefon je spor (' + R.bench + ' ms): prvo traženje setupa može trajati i par minuta.');
     if(n.tickMs > 8000) warn.push('Internet je spor: cene svih coinova stižu za ' + (n.tickMs/1000).toFixed(0) + ' s.');
     var el = $('#verdict');
     el.className = 'verdict ' + (bad.length ? 'bad' : warn.length ? 'warn' : 'ok');
@@ -274,6 +287,32 @@ textarea{width:100%;min-height:120px;font:12px/1.4 ui-monospace,Menlo,Consolas,m
     if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(function(){ msg('Izveštaj je kopiran.'); }, fallback); else fallback();
   };
   $('#netBtn').onclick = function(){ bybit(); };
+
+  /* ---------- prenos podešavanja ---------- */
+  function xCode(){
+    var raw = lsGet('ews6.settings'); if(!raw) return null;
+    var st; try{ st = JSON.parse(raw); }catch(e){ return null; }
+    return 'EWS1.' + btoa(unescape(encodeURIComponent(JSON.stringify({v: 1, at: Date.now(), settings: st, news: lsJson('ews6.news', null)}))));
+  }
+  function xCopy(then){
+    var code = xCode(), m = $('#xMsg'), ta = $('#xCode');
+    if(!code){ m.textContent = 'U ovom browseru nema sačuvanih podešavanja skenera.'; return; }
+    function manual(){ ta.hidden = false; ta.value = code; ta.focus(); ta.select(); var ok = false; try{ ok = document.execCommand('copy'); }catch(e){} return ok; }
+    function done(ok){
+      if(!ok){ m.textContent = 'Kopiranje nije uspelo: kod je u polju ispod, označi ga i kopiraj ručno.'; return; }
+      m.textContent = 'Kod je kopiran. U drugom browseru ga nalepi u traku na vrhu skenera ili u Podešavanja → Prenos.';
+      if(then) then();
+    }
+    if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(code).then(function(){ done(true); }, function(){ done(manual()); });
+    else done(manual());
+  }
+  function ironUrl(){
+    var path = location.pathname.replace(/[^\/]*$/, '') + 'ew-skener.html';
+    return 'intent://' + location.host + path + '#Intent;scheme=' + location.protocol.replace(':', '') + ';package=org.ironfoxoss.ironfox;S.browser_fallback_url=' + encodeURIComponent('https://ironfoxoss.org/download/') + ';end';
+  }
+  $('#xIron').hidden = !(ANDROID && !GECKO);
+  $('#xCopy').onclick = function(){ xCopy(); };
+  $('#xIron').onclick = function(){ xCopy(function(){ $('#xMsg').textContent += ' Otvaram IronFox…'; setTimeout(function(){ location.href = ironUrl(); }, 400); }); };
 
   device(); app(); report();
   setTimeout(function(){ bench(); scripts().then(bybit); }, 50);
