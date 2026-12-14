@@ -64,15 +64,29 @@ let API = 'https://api.bybit.com';
 const NET = {req: 0, err: 0};
 const P_TICK = 0, P_FOCUS = 1, P_EW = 2, P_OI = 3, P_SEED = 4, P_REFS = 5;
 const buckets = [[], [], [], [], [], []];
-let active = 0; const MAXC = 8;
+let active = 0; const MAXC = 6;
 class FatalErr extends Error {}
+/* Pauza: kad Bybit blokira (403) ili mreža ne odgovara, SVI zahtevi staju dok pauza traje.
+   Pauza se pamti i posle osvežavanja stranice, da novi nalet ne produži blokadu. */
+let COOL_403 = 11*60e3;
+let coolUntil = +LS.get('coolUntil', 0) || 0, coolWhy = LS.get('coolWhy', ''), netFails = 0;
+const cooling = () => Date.now() < coolUntil;
+const coolMsg = () => `${coolWhy} Skener sam nastavlja u ${hhmm(coolUntil)}.`;
+function coolDown(ms, why){
+  coolUntil = Math.max(coolUntil, Date.now() + ms); coolWhy = why;
+  LS.set('coolUntil', coolUntil); LS.set('coolWhy', coolWhy);
+  for(const b of buckets) while(b.length) b.shift().rej(new FatalErr(coolMsg()));
+}
 function api(path, params, prio = P_EW){
+  if(cooling()) return Promise.reject(new FatalErr(coolMsg()));
   return new Promise((res, rej) => { buckets[prio].push({path, params, res, rej}); pump(); });
 }
-// Bybit dozvoljava 600 zahteva u 5 s po IP adresi (posle toga blokada 10 min); ovde je granica 400.
-const RL_WIN = 5000, RL_MAX = 400, rlTimes = [];
+// Bybit dozvoljava 600 zahteva u 5 s po IP adresi (posle toga blokada 10 min). Na mobilnoj mreži
+// istu javnu IP adresu deli mnogo korisnika, pa je ovde granica 250.
+const RL_WIN = 5000, RL_MAX = 250, rlTimes = [];
 let rlTimer = null;
 function pump(){
+  if(cooling()){ for(const b of buckets) while(b.length) b.shift().rej(new FatalErr(coolMsg())); return; }
   while(active < MAXC){
     const b = buckets.find(x => x.length); if(!b) return;
     const now = Date.now();
@@ -89,16 +103,26 @@ function pump(){
 async function apiRaw(path, params){
   const url = API + path + '?' + new URLSearchParams(params);
   for(let a = 0; ; a++){
+    if(cooling()) throw new FatalErr(coolMsg());
     let r; NET.req++;
     try{ r = await fetch(url, {cache: 'no-store'}); }
     catch(e){
       if(a < 2){ await sleep(1500*(a+1)); continue; }
       NET.err++;
-      throw new FatalErr(location.protocol === 'file:'
-        ? 'Nema odgovora od Bybita. Proveri internet ili pokreni serve.py.'
-        : 'Nema odgovora od Bybita (internet ili CORS). Ako se ponavlja: Cloudflare Worker iz README-a i Podešavanja → API adresa.');
+      if(!cooling()){                                                  // 30 s, 1 min, 2 min… najviše 10 min
+        netFails++;
+        coolDown(Math.min(10*60e3, 30e3*2**(netFails-1)), location.protocol === 'file:'
+          ? 'Nema odgovora od Bybita: proveri internet ili pokreni serve.py.'
+          : 'Nema odgovora od Bybita: proveri internet i isključi VPN. Ako se stalno ponavlja: Cloudflare Worker iz README-a i Podešavanja → API adresa.');
+      }
+      throw new FatalErr(coolMsg());
     }
-    if(r.status === 403){ NET.err++; throw new FatalErr('Bybit odbija pristup (403): VPN u zemlji koju Bybit blokira ili previše zahteva. Sačekaj par minuta.'); }
+    if(r.status === 403){
+      NET.err++;
+      if(!cooling()) coolDown(COOL_403, 'Bybit je privremeno blokirao zahteve sa ove IP adrese (403): previše zahteva ili VPN u zemlji koju Bybit blokira. Ne osvežavaj stranicu dok traje pauza.');
+      throw new FatalErr(coolMsg());
+    }
+    netFails = 0;
     if(r.status === 429 || r.status >= 500){ if(a < 4){ await sleep(1200*(a+1)); continue; } NET.err++; throw new Error('Bybit HTTP ' + r.status); }
     const j = await r.json();
     if(j.retCode === 0) return j.result;
@@ -336,6 +360,7 @@ function multiCount(list){
 }
 async function ewCycle(force = false){
   if(ewBusy) return;
+  if(cooling()){ scheduleEW(); return; }
   ewBusy = true; ewProg = 0; renderStatus();
   try{
     await btcUpdate();
@@ -366,7 +391,7 @@ let focusTimer = null;
 async function focusLoop(){
   clearTimeout(focusTimer);
   try{
-    if(!document.hidden || S.bgRun){
+    if((!document.hidden || S.bgRun) && !cooling()){
       const list = [...COINS.values()].filter(c => c.setups.some(x => x.setup === 1 && x.phase === 'A' && x.prio > 0)).slice(0, 15);
       await Promise.all(list.map(async c => {
         for(const x of c.setups){
@@ -449,9 +474,10 @@ function setProg(f){ $('#prog').style.width = (Math.max(0, Math.min(1, f))*100).
 function renderStatus(){
   const live = $('#live'), age = lastPoll ? (Date.now() - lastPoll)/1000 : Infinity;
   const ok = age < Math.max(3*S.pollSec, 20);
-  live.className = 'live ' + (pausedHidden ? 'pause' : ok ? 'ok' : 'bad');
+  live.className = 'live ' + (pausedHidden || cooling() ? 'pause' : ok ? 'ok' : 'bad');
   const parts = [];
-  parts.push(pausedHidden ? 'Pauza (u pozadini)' : lastPoll ? `Uživo · cene ${hhmmss(lastPoll)}` : 'Povezujem…');
+  if(cooling()) parts.push(`Pauza zbog Bybita do ${hhmm(coolUntil)}`);
+  else parts.push(pausedHidden ? 'Pauza (u pozadini)' : lastPoll ? `Uživo · cene ${hhmmss(lastPoll)}` : 'Povezujem…');
   if(ewBusy) parts.push(`setupi ${Math.round(ewProg*100)}%`);
   else if(ewAt) parts.push(`setupi ${hhmm(ewAt)}, sledeće ${hhmm(ewNextAt)}`);
   if(!seedDone && COINS.size) parts.push(`istorija ${Math.round(seedProg*100)}%`);
@@ -1102,8 +1128,14 @@ let pollTimer = null, pausedHidden = false;
 async function pollLoop(){
   clearTimeout(pollTimer);
   if(pausedHidden) return;
+  if(cooling()){                                                     // ništa ne šalji dok traje pauza
+    showErr(new FatalErr(coolMsg())); renderStatus();
+    pollTimer = setTimeout(pollLoop, coolUntil - Date.now() + 2000);
+    return;
+  }
   try{
     const gap = await pollTickers();
+    if(!ewBusy && (!ewAt || Date.now() - ewAt > 16*60e3)) ewCycle();                // nadoknadi propušten ciklus
     if(gap > 150e3 && seedDone){ moverArmed = false; seedAll().catch(showErr); }      // rupa u praćenju: nova istorija
     else if(!seedDone && !seedRun && polls % 30 === 0) seedAll().catch(showErr);     // prethodni pokušaj nije uspeo
     for(const c of COINS.values()){ liveUpdate(c); rankCoin(c); }
@@ -1125,17 +1157,23 @@ document.addEventListener('visibilitychange', () => {
 function init(){
   renderSettings(); renderAlertsUI(); renderAlog(); bindAlertsUI(); bindSettings(); bindTable(); buildHead();
   initSW();
-  $('#refreshBtn').onclick = () => { if(!ewBusy) ewCycle(true); };
-  setInterval(() => { if(!document.hidden || S.bgRun){ if(refsAt && Date.now() - refsAt > REF_TTL) refsAll().catch(showErr); if(instAt && Date.now() - instAt > 6*3600e3) loadInstruments().catch(() => {}); } }, 10*60e3);
+  $('#refreshBtn').onclick = () => { if(cooling()){ showErr(new FatalErr(coolMsg())); return; } if(!ewBusy) ewCycle(true); };
+  setInterval(() => { if((!document.hidden || S.bgRun) && !cooling()){ if(refsAt && Date.now() - refsAt > REF_TTL) refsAll().catch(showErr); if(instAt && Date.now() - instAt > 6*3600e3) loadInstruments().catch(() => {}); } }, 10*60e3);
   setInterval(renderStatus, 5000);
   start();
 }
 async function start(){
+  if(cooling()){                                                     // pauza iz prethodnog otvaranja još traje
+    showErr(new FatalErr(coolMsg())); renderStatus();
+    setTimeout(start, coolUntil - Date.now() + 3000);
+    return;
+  }
   await detectApi();
   try{
     $('#liveTxt').textContent = 'Učitavam ugovore…';
     await loadInstruments();
     await pollTickers();
+    clearErr();
     const fresh = loadRefsCache();
     for(const c of COINS.values()){ computeChanges(c, Date.now()); rankCoin(c); }
     renderTable(); renderStatus();
@@ -1146,7 +1184,7 @@ async function start(){
     setTimeout(focusLoop, 90e3);
   }catch(e){
     showErr(e); renderStatus();
-    setTimeout(start, 30e3);                                         // ponovni pokušaj
+    setTimeout(start, cooling() ? coolUntil - Date.now() + 3000 : 30e3);   // ponovni pokušaj posle pauze
   }
 }
 init();
