@@ -11,8 +11,8 @@ Skener za Bybit USDT perpetual (USDT.P) po strategiji „EW strategija: 5 talasa
   5. Setup 2 i 3,
   6. nagla pomeranja i OI.
 - **Svi USDT.P coinovi uživo:**
-  - cena se osvežava svakih 5–10 s;
-  - promene za 5m, 15m, 1h, 2h, 4h, 1D, 1W, 1M i 1Y;
+  - cene svih coinova se osvežavaju na 5 s (REST), a coinovi koji su na ekranu i BTC stižu uživo preko Bybit WebSocket-a, na oko 100 ms (oznaka ● pored cene);
+  - promene za 5m, 15m, 1h, 2h, 4h, 1D, 1W, 1M i 1Y, na dve decimale;
   - promet, OI $, OI 4h, pravi OI i funding;
   - signal setupa.
   - Može se pretraživati, sortirati po svakoj koloni i filtrirati: Svi, Likvidnost, OI raste, OI pada, Moveri, Setupi.
@@ -21,6 +21,15 @@ Skener za Bybit USDT perpetual (USDT.P) po strategiji „EW strategija: 5 talasa
   - moj predlog: 4h 25%, 1D 30%, 1W 50%, 1M 100%, 1Y 300%.
   - Sve se menja u Alerti → „Moveri“. Polje je obojeno kad promena pređe pola praga, a jače kad pređe prag.
 - **BTC kontekst:** EWO 1h (prednost long ili short) i upozorenje na jak impuls.
+
+## Kako se računaju promene
+- Svaki prozor je klizni i tačan: 5m je cena sada prema ceni pre tačno 5 minuta, ne od početka sveće.
+- Vreme je Bybitovo, ne vreme telefona: skener meri razliku sata i ispravlja je sam.
+- 5m do 4h: iz istorije cena (1m sveće plus tačke na 2 s), sa interpolacijom između tačaka.
+- 1D: kao na Bybitu (prema ceni od pre 24 h).
+- 1W, 1M i 1Y: cena od pre tačno 7, 30 i 365 dana iz 5m, 15m i 1h sveća. Coin mlađi od prozora nema tu vrednost.
+- OI 4h: iz OI tačaka na 5 minuta.
+- Prikazana cena je Bybitova (lastPrice), sa njegovim brojem decimala.
 
 ## Kako se traži 5W short
 - **Pravila talasa:** 5 talasa bez prekršenog pravila (2 ne ispod 0, 3 nije najkraći, 4 ne ulazi u 1).
@@ -34,13 +43,10 @@ Skener za Bybit USDT perpetual (USDT.P) po strategiji „EW strategija: 5 talasa
 - Struktura se gleda na 15m i 1h (menja se u Podešavanjima). Provera ide 20 s posle zatvaranja svake sveće, a za setupe posle vrha svakog minuta.
 
 ## Alerti
+Alerta za setupe nema: 5W, Setup 2 i 3 vidiš samo u „Najbolje sada“ i u tabeli.
+
 Šta šalje:
-- okidač 5W;
-- 5W u zoni;
-- priprema;
-- poništenje (cena iznad vrha W5);
-- Setup 2 i 3;
-- moveri po pragovima;
+- moveri po pragovima (alert je „jak“ kad promena pređe 2× prag);
 - promena BTC prednosti;
 - upozorenje 30 min pre vesti koje upišeš;
 - pregled u 08:45 i 15:15.
@@ -53,17 +59,34 @@ Gde:
   3. Na telefonu klikni „Pretplati se u ntfy aplikaciji“ (link `ntfy://ntfy.sh/<tema>` otvara aplikaciju i pretplaćuje temu).
   4. Klikni „Pošalji test“.
   5. Ako skener radi na računaru, tamo upiši isti naziv teme (dugme „Kopiraj naziv“).
-  - Besplatni ntfy.sh dozvoljava 250 poruka dnevno. Posle 200 skener šalje samo važne alerte, posle 240 samo okidače, a na 250 staje do sutra.
+  - Besplatni ntfy.sh dozvoljava 250 poruka dnevno. Posle 200 skener šalje samo jake alerte, BTC, vesti i pregled, a na 250 staje do sutra.
   - Naziv teme je kao lozinka: ne deli ga.
 - **WhatsApp:** preko CallMeBot-a (nezvanično).
-- **U samom skeneru:** zvuk, vibracija i obaveštenja browsera.
+- **U samom skeneru:** zvuk, vibracija i obaveštenja browsera ili Android aplikacije.
 
-Alerti se šalju samo dok je skener otvoren negde. Za 24/7 ga drži otvorenog na računaru kod kuće i uključi Podešavanja → „Radi i kad je kartica u pozadini“. Token i brojevi ostaju samo u tom browseru.
+Alerti se šalju samo dok je skener otvoren negde: na računaru (Podešavanja → „Radi i kad je kartica u pozadini“) ili u Android aplikaciji (Podešavanja → „Radi u pozadini i kad je ekran ugašen“). Token i brojevi ostaju samo u tom browseru ili aplikaciji.
 
 ## Pokretanje
 - **Telefon:** `https://sarunac25-wq.github.io/ew-skener/`
+- **Android aplikacija:** vidi ispod.
 - **Računar:** dvaput klikni na `ew-skener.html`. Ako browser blokira pozive, pokreni `python3 serve.py` (Windows: `py serve.py`).
 - Ako dobiješ grešku „Nema odgovora od Bybita“, napravi Cloudflare Worker iz `cloudflare-worker.js` i upiši njegovu adresu u Podešavanja → API adresa.
+
+## Android aplikacija
+1. Preuzmi `https://sarunac25-wq.github.io/ew-skener/ew-skener.apk` (dugme je i u skeneru, pod Podešavanja).
+2. Otvori preuzeti fajl. Android traži dozvolu „Instaliraj nepoznate aplikacije“ za browser kojim si preuzeo: dozvoli.
+3. Ako Play Protect upozori na nepoznatu aplikaciju: „Više detalja“ → „Ipak instaliraj“.
+4. Pri prvom otvaranju dozvoli obaveštenja.
+5. Podešavanja iz browsera: u browseru „Prenos u drugi browser“ → kopiraj kod, pa ga nalepi u traku na vrhu aplikacije.
+
+Šta dobijaš u odnosu na browser:
+- prava Android obaveštenja (dok gledaš skener bez zvuka, jer skener sam pišti);
+- rad u pozadini i kad je ekran ugašen: stalno obaveštenje „EW Skener radi u pozadini“, sa dugmetom „Zaustavi“. Aplikacija traži i izuzeće od štednje baterije, inače ga telefon uspava;
+- opciju da ekran ostane upaljen.
+
+Skener u aplikaciji se ažurira sam, jer aplikacija učitava ovu istu stranicu. Novu aplikaciju treba preuzeti samo kad skener to javi. Ako instalacija nove verzije javi da se paket ne slaže, prenesi podešavanja kodom, deinstaliraj staru i instaliraj novu.
+
+Izvorni kod je u `android/`, a pravi se sa `android/build.sh`, bez Gradle-a. Ključ za potpis nije u ovom repou.
 
 ## IronFox
 - Da se svi linkovi (ntfy, Telegram, ovaj chat) otvaraju u IronFox-u, postavi ga kao podrazumevani browser: Android Podešavanja → Aplikacije → Podrazumevane aplikacije → Browser → IronFox. U Telegramu isključi njegov ugrađeni browser, inače Telegram otvara linkove u sebi.
@@ -85,3 +108,5 @@ Alerti se šalju samo dok je skener otvoren negde. Za 24/7 ga drži otvorenog na
 - Skener poštuje Bybitovo ograničenje (najviše 250 zahteva u 5 s, granica je 600). Posle Bybitove blokade (403) čeka 11 minuta pre novog pokušaja.
 - Setupi se traže na svim likvidnim coinovima, i na telefonu. Na slabom telefonu Podešavanja → „Setupi se traže na“ smanjuju to na 120 ili 60 najprometnijih; tada „Najbolje sada“ piše koliko je coinova preskočeno. Coin koji već ima setup ostaje praćen i kad ispadne iz tog broja. Tabela cena i alerti za pomeranja uvek pokrivaju sve coinove.
 - Prvo učitavanje na telefonu traje oko pola minuta do dva minuta, zavisno od telefona i interneta.
+- Uživo (WebSocket) prati samo coinove na ekranu, najviše 40, jer svi coinovi troše mnogo interneta. Podešavanja → „Cene uživo“ menja to na sve coinove ili isključuje. Dok skener nije na ekranu, WebSocket je ugašen, a alerte daje REST anketa na 30 s.
+- U pozadini Android i WebView mogu dodatno da uspore anketu (do jednom u minuti). Aplikacija je budi svakih 5 s, ali na nekim telefonima štednja baterije ipak gasi pozadinu.

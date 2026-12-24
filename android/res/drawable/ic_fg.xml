@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- impuls od 5 talasa nagore i strelica nadole posle talasa 5 (5W short) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M27,73 L36,60 L42,66 L54,41 L60,50 L69,34"
+        android:fillColor="#00000000" android:strokeColor="#FFE8EEF5" android:strokeWidth="5"
+        android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M69,34 L77,61 M68.7,54.1 L77,61 L80.2,50.7"
+        android:fillColor="#00000000" android:strokeColor="#FFFF5A4F" android:strokeWidth="5"
+        android:strokeLineCap="round" android:strokeLineJoin="round" />
+</vector>

@@ -1,7 +1,8 @@
 'use strict';
 /* =========================================================================
-   EW Skener v6: svi Bybit USDT.P coinovi uživo, promene po TF-u,
-   setupi (glavni: 5W short), rangiranje i alerti.
+   EW Skener v11: svi Bybit USDT.P coinovi uživo (REST + WebSocket), tačne klizne
+   promene po TF-u (vreme po Bybit serveru), setupi (glavni: 5W short) za prikaz,
+   alerti za pomeranja, BTC, vesti i pregled (bez alerta za setupe).
    ========================================================================= */
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
@@ -13,6 +14,8 @@ const LS = {
 const SAFE = !!window.EWS_SAFE;                                     // bezbedni režim: samo cene (vidi čuvar u ew-skener.html)
 const UA = navigator.userAgent, IS_ANDROID = /Android/i.test(UA), IS_MOBILE = /Android|iPhone|iPad|Mobile/i.test(UA);
 const IS_GECKO = /Firefox\/\d+/.test(UA);                             // Firefox, IronFox
+const APP = (() => { try{ const a = window.EWSAndroid; return a && typeof a.info === 'function' ? a : null; }catch(e){ return null; } })();   // Android aplikacija (APK)
+const appInfo = () => { try{ return APP ? JSON.parse(APP.info()) || {} : {}; }catch(e){ return {}; } };
 /* Vreme: ako browser krije zonu (IronFox „Spoof timezone to UTC“), računa se po beogradskom vremenu */
 const TZ = (() => { try{ const z = Intl.DateTimeFormat().resolvedOptions().timeZone; return !z || /^(Etc\/)?(UTC|GMT|UCT|Universal|Zulu)$/i.test(z) ? 'Europe/Belgrade' : z; }catch(e){ return undefined; } })();
 const TZF = (() => { try{ return new Intl.DateTimeFormat('en-GB', {timeZone: TZ, year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', second:'2-digit', hourCycle:'h23'}); }catch(e){ return null; } })();
@@ -48,10 +51,9 @@ const DEF = {
   thr: Object.fromEntries(WINS.map(w => [w.k, w.thr])),
   ewTfs: ['15m', '1h'], ewAll: false,
   balance: 5000, riskPct: 1, feesPct: 0.11, minStopPct: 0.4,
-  pollSec: IS_MOBILE ? 10 : 5, bgRun: !IS_MOBILE, ewMax: 0,
-  apiBase: '', tvMode: IS_ANDROID ? 'app' : 'web', exclude: '', theme: 'auto',
-  al: {sound: true, notif: false, trigger: true, s1A: true, s1B: true, s1long: true, s23: true, invalid: true,
-       movers: true, btc: true, news: true, digest: true, moverWins: ['m5','m15','h1','h2','h4','d1'], remoteMin: 1},
+  pollSec: 5, live: 'focus', bgRun: !IS_MOBILE, keepScreen: false, ewMax: 0,
+  apiBase: '', wsBase: '', tvMode: IS_ANDROID ? 'app' : 'web', exclude: '', theme: 'auto',
+  al: {sound: true, notif: !!APP, movers: true, btc: true, news: true, digest: true, moverWins: ['m5','m15','h1','h2','h4','d1'], remoteMin: 1},
   tg: {token: '', chat: ''}, ntfy: {topic: ''}, wa: {phone: '', key: ''},
   digestTimes: '08:45, 15:15'
 };
@@ -70,6 +72,14 @@ function merge(base, over){
 const FRESH = (() => { try{ return localStorage.getItem('ews6.settings') === null; }catch(e){ return false; } })();   // prvi put u ovom browseru
 let S = merge(DEF, LS.get('settings', {}));
 const saveS = () => LS.set('settings', S);
+if((S.sv || 0) < 11){                                                  // v11: bez alerta za setupe, preciznije cene
+  for(const k of ['trigger', 's1A', 's1B', 's1long', 's23', 'invalid']) delete S.al[k];
+  if(S.pollSec === 10) S.pollSec = 5;
+  if(S.al.remoteMin > 2) S.al.remoteMin = 2;
+  S.sv = 11;
+  if(!FRESH) saveS();
+  try{ localStorage.removeItem('ews6.watch'); localStorage.removeItem('ews6.refs'); }catch(e){}
+}
 let NEWS = LS.get('news', {date: '', times: ''});
 if(NEWS.date !== todayKey()) NEWS = {date: todayKey(), times: ''};
 
@@ -119,6 +129,7 @@ async function apiRaw(path, params){
   for(let a = 0; ; a++){
     if(cooling()) throw new FatalErr(coolMsg());
     let r; NET.req++;
+    const t0 = Date.now();
     try{ r = await fetch(url, {cache: 'no-store'}); }
     catch(e){
       if(a < 2){ await sleep(1500*(a+1)); continue; }
@@ -137,15 +148,16 @@ async function apiRaw(path, params){
       throw new FatalErr(coolMsg());
     }
     netFails = 0;
+    const t1 = Date.now();
     if(r.status === 429 || r.status >= 500){ if(a < 4){ await sleep(1200*(a+1)); continue; } NET.err++; throw new Error('Bybit HTTP ' + r.status); }
     const j = await r.json();
-    if(j.retCode === 0) return j.result;
+    if(j.retCode === 0){ clockSample(+j.time, t0, t1); const res = j.result || {}; res._t = +j.time || 0; return res; }
     if(j.retCode === 10006 && a < 4){ await sleep(1500*(a+1)); continue; }
     NET.err++; throw new Error('Bybit ' + j.retCode + ': ' + j.retMsg);
   }
 }
-async function klines(sym, iv, limit, prio){
-  const r = await api('/v5/market/kline', {category:'linear', symbol:sym, interval:iv, limit}, prio);
+async function klines(sym, iv, limit, prio, extra){
+  const r = await api('/v5/market/kline', {category:'linear', symbol:sym, interval:iv, limit, ...(extra || {})}, prio);
   return (r.list || []).map(x => ({t:+x[0], o:+x[1], h:+x[2], l:+x[3], c:+x[4], v:+x[5]})).reverse();
 }
 async function detectApi(){
@@ -157,6 +169,16 @@ async function detectApi(){
 }
 
 /* ====================== coinovi, istorija cena i promene ====================== */
+/* Vreme po Bybit serveru: sat telefona može da kasni ili žuri i po nekoliko minuta, a to bi pomerilo
+   početak svakog prozora (5m, 15m…). Razlika se meri iz REST odgovora; najkraći odgovor je najtačniji. */
+let OFF = 0; const OFFS = [];
+function clockSample(srv, t0, t1){
+  if(!(srv > 1e12) || !(t1 >= t0)) return;
+  OFFS.push([t1 - t0, srv - (t0 + t1)/2]); if(OFFS.length > 20) OFFS.shift();
+  let b = OFFS[0]; for(const o of OFFS) if(o[0] < b[0]) b = o;
+  OFF = b[1];
+}
+const srvNow = () => Date.now() + OFF;
 class Ring {
   constructor(n){ this.n = n; this.t = new Float64Array(n); this.p = new Float64Array(n); this.s = 0; this.len = 0; }
   clear(){ this.s = 0; this.len = 0; }
@@ -167,21 +189,37 @@ class Ring {
     else { this.t[this.s] = t; this.p[this.s] = p; this.s = (this.s + 1) % this.n; }
   }
   since(t0){ const out = []; for(let k = 0; k < this.len; k++){ const i = (this.s + k) % this.n; if(this.t[i] > t0) out.push([this.t[i], this.p[i]]); } return out; }
+  /* cena u trenutku target: linearno između dve susedne tačke; null ako nema podataka ili je rupa veća od maxGap */
   priceAt(target, maxGap){
-    if(!this.len) return null;
-    const T = k => this.t[(this.s + k) % this.n];
-    if(T(0) > target) return null;
-    let lo = 0, hi = this.len - 1;
-    while(lo < hi){ const mid = (lo + hi + 1) >> 1; if(T(mid) <= target) lo = mid; else hi = mid - 1; }
-    if(target - T(lo) > maxGap) return null;
-    return this.p[(this.s + lo) % this.n];
+    const n = this.len, N = this.n, s = this.s, T = this.t, P = this.p;
+    if(!n || target < T[s]) return null;
+    let hi = n - 1;
+    const il = (s + hi) % N;
+    if(target >= T[il]) return target - T[il] <= maxGap ? P[il] : null;
+    let lo = 0;
+    while(hi - lo > 1){ const mid = (lo + hi) >> 1; if(T[(s + mid) % N] <= target) lo = mid; else hi = mid; }
+    const i0 = (s + lo) % N, i1 = (s + hi) % N, t0 = T[i0], t1 = T[i1];
+    if(t1 - t0 > maxGap) return null;
+    return P[i0] + (P[i1] - P[i0])*(target - t0)/(t1 - t0);
   }
+}
+/* tačke [vreme, vrednost] rastuće po vremenu: linearno između susednih */
+function interpPts(pts, target, maxGap){
+  if(!pts.length || target < pts[0][0]) return null;
+  for(let i = 1; i < pts.length; i++){
+    const [t1, v1] = pts[i];
+    if(t1 >= target){ const [t0, v0] = pts[i-1]; return t1 - t0 > maxGap ? null : v0 + (v1 - v0)*(target - t0)/(t1 - t0); }
+  }
+  const [tl, vl] = pts[pts.length-1];
+  return target - tl <= maxGap ? vl : null;
 }
 const COINS = new Map();
 let INST = new Map(), instAt = 0;
+/* dve istorije cena po coinu: fina (tačka na najviše 2 s, 16–40 min unazad) za 5m i 15m,
+   gruba (početak svakog minuta iz 1m sveća + tačka na 30 s, oko 5 h unazad) za 1h, 2h i 4h */
 function newCoin(sym, ins){
-  return {sym, ins, ageD: (Date.now() - +ins.launchTime)/864e5, delist: +ins.deliveryTime > 0, ring: new Ring(1300), lastPush: 0,
-          chg: {}, refs: null, k: {}, low: {}, ind: {}, setups: [], prio: 0, setupPrio: 0, best: null, seeded: false};
+  return {sym, ins, ageD: (Date.now() - +ins.launchTime)/864e5, delist: +ins.deliveryTime > 0, ring: new Ring(600), fine: new Ring(480),
+          pt: 0, ps: '', wsAt: 0, chg: {}, refs: null, k: {}, low: {}, ind: {}, setups: [], prio: 0, setupPrio: 0, best: null, seeded: false};
 }
 async function loadInstruments(){
   const all = []; let cursor = '';
@@ -197,39 +235,63 @@ async function loadInstruments(){
 let lastPoll = 0, polls = 0;
 async function pollTickers(){
   const r = await api('/v5/market/tickers', {category:'linear'}, P_TICK);
-  const t = Date.now(), gap = lastPoll ? t - lastPoll : 0;
+  const now = Date.now(), gap = lastPoll ? now - lastPoll : 0, T = r._t || srvNow();
   const excl = new Set(symList(S.exclude));
   for(const x of r.list || []){
     const ins = INST.get(x.symbol); if(!ins) continue;
     let c = COINS.get(x.symbol); if(!c){ c = newCoin(x.symbol, ins); COINS.set(x.symbol, c); }
-    const p = +x.lastPrice; if(!(p > 0)) continue;
-    c.prevPrice = c.price ?? p; c.price = p;
-    c.ch24 = +x.price24hPcnt*100; c.p1h = +x.prevPrice1h || null;
-    c.oiv = +x.openInterestValue; c.oi = +x.openInterest; c.turn = +x.turnover24h;
-    const iv = +ins.fundingInterval || 480; c.f8 = (+x.fundingRate)*(480/iv)*100;
+    if(!(+x.lastPrice > 0)) continue;
+    applyTick(c, x, T, wsLive(c));                                   // coin sa živim WebSocket-om: cenu daje WS
     c.excl = excl.has(c.sym);
     c.liquid = c.turn >= S.minTurnover && c.ageD >= S.minAgeDays && !c.delist && !c.excl;
-    if(t - c.lastPush >= 20000){ c.ring.push(t, p); c.lastPush = t; }
-    computeChanges(c, t);
+    computeChanges(c);
   }
-  lastPoll = t; polls++;
+  lastPoll = now; polls++;
   return gap;
 }
-function computeChanges(c, t){
-  const p = c.price, ch = c.chg, r = c.ring;
-  if(!(p > 0)) return;
+/* jedan ticker (REST ili WebSocket); polja kojih nema u poruci se nisu promenila. T = Bybit vreme. */
+function applyTick(c, d, T, keepPrice){
+  let moved = false;
+  if(!keepPrice && d.lastPrice != null){
+    const p = +d.lastPrice;
+    if(p > 0 && T >= c.pt){
+      moved = p !== c.price || !c.pt;
+      c.price = p; c.ps = String(d.lastPrice); c.pt = T;
+      if(T - c.fine.lastT() >= 2000) c.fine.push(T, p);
+      if(T - c.ring.lastT() >= 30000) c.ring.push(T, p);
+    }
+  }
+  if(d.prevPrice1h != null) c.p1h = +d.prevPrice1h || null;
+  if(d.prevPrice24h != null) c.p24 = +d.prevPrice24h || null;
+  if(d.price24hPcnt != null && d.price24hPcnt !== '') c.ch24 = +d.price24hPcnt*100;
+  if(d.openInterestValue != null) c.oiv = +d.openInterestValue;
+  if(d.openInterest != null) c.oi = +d.openInterest;
+  if(d.turnover24h != null) c.turn = +d.turnover24h;
+  if(d.fundingRate != null && d.fundingRate !== ''){ const iv = +c.ins.fundingInterval || 480; c.f8 = (+d.fundingRate)*(480/iv)*100; }
+  return moved;
+}
+const px = c => c && c.ps ? c.ps : fp(c && c.price);                 // cena tačno kako je Bybit prikazuje
+const refPrice = (c, target) => { const f = c.fine.priceAt(target, 35e3); return f != null ? f : c.ring.priceAt(target, 150e3); };
+/* klizne promene: cena sada prema ceni od tačno pre 5 min, 15 min… (po Bybit vremenu poslednje cene) */
+function computeChanges(c){
+  const p = c.price, ch = c.chg, t = c.pt;
+  if(!(p > 0) || !t) return;
   const rel = ref => ref > 0 ? (p/ref - 1)*100 : null;
-  ch.m5 = rel(r.priceAt(t - 5*60e3, 150e3));
-  ch.m15 = rel(r.priceAt(t - 15*60e3, 300e3));
-  ch.h1 = c.p1h > 0 ? rel(c.p1h) : rel(r.priceAt(t - 3600e3, 600e3));
-  ch.h2 = rel(r.priceAt(t - 2*3600e3, 600e3));
-  ch.h4 = rel(r.priceAt(t - 4*3600e3, 900e3));
-  ch.d1 = isFinite(c.ch24) ? c.ch24 : null;
-  if(c.refs){ ch.w1 = rel(c.refs.w1); ch.mo1 = rel(c.refs.mo1); ch.y1 = rel(c.refs.y1); }
+  ch.m5 = rel(refPrice(c, t - 5*60e3));
+  ch.m15 = rel(refPrice(c, t - 15*60e3));
+  const r1 = refPrice(c, t - 3600e3);
+  ch.h1 = r1 != null ? rel(r1) : rel(c.p1h);                          // dok nema istorije: Bybit „cena pre sat vremena“
+  ch.h2 = rel(refPrice(c, t - 2*3600e3));
+  ch.h4 = rel(refPrice(c, t - 4*3600e3));
+  ch.d1 = c.p24 > 0 ? rel(c.p24) : isFinite(c.ch24) ? c.ch24 : null; // 24h kao na Bybitu, sa živom cenom
+  const R = c.refs;
+  ch.w1 = R ? rel(seriesAt(R.w1, t - 7*864e5)) : null;
+  ch.mo1 = R ? rel(seriesAt(R.mo1, t - 30*864e5)) : null;
+  ch.y1 = R ? rel(seriesAt(R.y1, t - 365*864e5)) : null;
   c.trueOI = c.oi4 != null && ch.h4 != null ? c.oi4 - ch.h4 : null;
 }
 
-/* 1m istorija za 5m, 15m, 2h i 4h (posle toga se dopunjuje iz živih cena) */
+/* 1m istorija (početak svakog minuta) za 5m, 15m, 1h, 2h i 4h, za sve coinove; posle se dopunjuje živim cenama */
 let seedDone = false, seedProg = 0, seedRun = null;
 function seedAll(){
   if(SAFE) return Promise.resolve();
@@ -239,67 +301,183 @@ function seedAll(){
   let done = 0;
   seedRun = Promise.all(list.map(async c => {
     try{
-      const m1 = c.liquid, k = await klines(c.sym, m1 ? '1' : '5', m1 ? 241 : 49, P_SEED);   // nelikvidni: manji paket
-      const now = Date.now(), pts = [], len = m1 ? 59000 : 299000;
-      for(const b of k){ pts.push([b.t, b.o]); pts.push([Math.min(b.t + len, now - 1000), b.c]); }
-      const tail = c.ring.since(pts.length ? pts[pts.length-1][0] : 0);
-      c.ring.clear(); for(const [t, p] of pts) c.ring.push(t, p); for(const [t, p] of tail) c.ring.push(t, p);
-      c.seeded = true; computeChanges(c, Date.now());
+      const k = await klines(c.sym, '1', 250, P_SEED);
+      if(k.length){
+        const tail = c.ring.since(k[k.length-1].t);
+        c.ring.clear(); for(const b of k) c.ring.push(b.t, b.o); for(const [t, p] of tail) c.ring.push(t, p);
+        c.seeded = true; computeChanges(c);
+      }
     }catch(e){ if(e instanceof FatalErr) throw e; }
     done++; seedProg = done/list.length;
   })).then(() => { seedDone = true; moverArm(); renderStatus(); }).finally(() => { seedRun = null; });
   return seedRun;
 }
 
-/* 1W, 1M i 1Y: referentne cene iz dnevnih i nedeljnih sveća (keš 3 h) */
+/* 1W, 1M i 1Y: cena od tačno pre 7, 30 i 365 dana. Sveće od 5m, 15m i 1h oko tog trenutka pokrivaju
+   narednih 6 sati, pa referenca klizi zajedno sa vremenom; osvežava se na 3 h (keš u browseru). */
+const REFW = [{k:'w1', win:7*864e5, iv:'5', st:300e3, n:72}, {k:'mo1', win:30*864e5, iv:'15', st:900e3, n:24}, {k:'y1', win:365*864e5, iv:'60', st:3600e3, n:6}];
 const REF_TTL = 3*3600e3;
 let refsAt = 0, refsProg = 0, refsRun = null;
-function refAt(k, target, period){
-  if(!k.length || k[0].t > target) return null;
-  for(let i = k.length - 1; i >= 0; i--) if(k[i].t <= target){
-    const b = k[i], f = Math.min(1, Math.max(0, (target - b.t)/period)), end = i + 1 < k.length ? k[i+1].o : b.c;
-    return b.o + (end - b.o)*f;
+function mkSeries(k, st){                                            // cena na početku svake sveće + zatvaranje poslednje
+  if(!k.length) return null;
+  const t0 = k[0].t, n = Math.round((k[k.length-1].t - t0)/st) + 1, v = new Array(n + 1);
+  let j = 0, last = k[0].o;
+  for(let i = 0; i < n; i++){
+    const t = t0 + i*st;
+    while(j < k.length && k[j].t < t) last = k[j++].c;
+    v[i] = j < k.length && k[j].t === t ? k[j].o : last;            // rupa u svećama: poslednja poznata cena
   }
-  return null;
+  v[n] = k[k.length-1].c;
+  return {t0, st, v};
+}
+function seriesAt(s, target){
+  if(!s || !s.v || s.v.length < 2 || target < s.t0) return null;   // coin je mlađi od prozora
+  const x = (target - s.t0)/s.st, i = Math.floor(x), m = s.v.length - 1;
+  if(i >= m) return x <= m + 0.5 ? s.v[m] : null;                   // posle pokrivenosti: čeka osvežavanje
+  return s.v[i] + (s.v[i+1] - s.v[i])*(x - i);
+}
+function saveRefs(){
+  const d = {}, r8 = x => +(+x).toPrecision(8);
+  for(const c of COINS.values()) if(c.refs) d[c.sym] = REFW.map(w => { const s = c.refs[w.k]; return s ? [s.t0, ...s.v.map(r8)] : 0; });
+  LS.set('refs2', {at: refsAt, d});
 }
 function loadRefsCache(){
-  const c = LS.get('refs', null);
-  if(!c || Date.now() - c.at > REF_TTL) return false;
-  for(const [sym, v] of Object.entries(c.d || {})){ const coin = COINS.get(sym); if(coin) coin.refs = {w1: v[0], mo1: v[1], y1: v[2], at: c.at}; }
+  const c = LS.get('refs2', null);
+  if(!c || !(srvNow() - c.at < REF_TTL)) return false;
+  for(const [sym, arr] of Object.entries(c.d || {})){
+    const coin = COINS.get(sym); if(!coin || !Array.isArray(arr)) continue;
+    coin.refs = {at: c.at};
+    REFW.forEach((w, i) => { const a = arr[i]; coin.refs[w.k] = Array.isArray(a) && a.length > 2 ? {t0: a[0], st: w.st, v: a.slice(1)} : null; });
+  }
   refsAt = c.at;
   return true;
 }
 function refsAll(){
   if(SAFE) return Promise.resolve();
   if(refsRun) return refsRun;
-  const list = [...COINS.values()], at = Date.now();
+  const list = [...COINS.values()], at = srvNow();
   let done = 0; refsProg = 0;
   refsRun = Promise.all(list.map(async c => {
     try{
-      const [kd, kw] = await Promise.all([klines(c.sym, 'D', 32, P_REFS), klines(c.sym, 'W', 54, P_REFS)]);
-      c.refs = {w1: refAt(kd, at - 7*864e5, 864e5), mo1: refAt(kd, at - 30*864e5, 864e5), y1: refAt(kw, at - 365*864e5, 7*864e5), at};
-      computeChanges(c, Date.now());
+      const ser = await Promise.all(REFW.map(w => {
+        if(c.ageD*864e5 < w.win) return null;                         // coin je mlađi od prozora: nema cene od pre 7/30/365 dana
+        const start = Math.floor((at - w.win)/w.st)*w.st - w.st;
+        return klines(c.sym, w.iv, w.n + 3, P_REFS, {start, end: start + (w.n + 1)*w.st}).then(k => mkSeries(k, w.st));
+      }));
+      c.refs = {at}; REFW.forEach((w, i) => { c.refs[w.k] = ser[i]; });
+      computeChanges(c);
     }catch(e){ if(e instanceof FatalErr) throw e; }
     done++; refsProg = done/list.length;
-  })).then(() => {
-    refsAt = at;
-    const d = {}; for(const c of COINS.values()) if(c.refs) d[c.sym] = [c.refs.w1, c.refs.mo1, c.refs.y1];
-    LS.set('refs', {at, d});
-  }).finally(() => { refsRun = null; renderStatus(); });
+  })).then(() => { refsAt = at; saveRefs(); }).finally(() => { refsRun = null; renderStatus(); });
   return refsRun;
 }
 
-/* OI 4h za likvidne coinove (tri filtera: Likvidnost, OI raste, OI pada) */
+/* OI 4h za likvidne coinove (tri filtera: Likvidnost, OI raste, OI pada): OI od tačno pre 4 h iz 5-minutnih tačaka */
 async function oiUpdate(list){
-  const t4 = Date.now() - 4*3600e3;
   await Promise.all(list.map(async c => {
     try{
-      const r = await api('/v5/market/open-interest', {category:'linear', symbol:c.sym, intervalTime:'1h', limit:6}, P_OI);
-      const ol = r.list || [];
-      if(ol.length){ const o = ol.reduce((a,b) => Math.abs(+b.timestamp - t4) < Math.abs(+a.timestamp - t4) ? b : a); if(+o.openInterest > 0) c.oi4 = (c.oi / +o.openInterest - 1)*100; }
-      computeChanges(c, Date.now());
+      const r = await api('/v5/market/open-interest', {category:'linear', symbol:c.sym, intervalTime:'5min', limit:54}, P_OI);
+      const pts = (r.list || []).map(o => [+o.timestamp, +o.openInterest]).filter(o => o[1] > 0).sort((a, b) => a[0] - b[0]);
+      const o4 = interpPts(pts, (r._t || srvNow()) - 4*3600e3, 15*60e3);
+      if(o4 > 0 && c.oi > 0) c.oi4 = (c.oi/o4 - 1)*100;
+      computeChanges(c);
     }catch(e){ if(e instanceof FatalErr) throw e; }
   }));
+}
+
+/* ====================== WebSocket: cene uživo ====================== */
+/* Bybit javni kanal tickers.{coin}: promena cene na 100 ms. Pretplata za coinove koji su na ekranu
+   (ili za sve, ako je tako podešeno); REST anketa i dalje prati sve coinove i daje OI, funding i promet. */
+const WS_URL = 'wss://stream.bybit.com/v5/public/linear', WS_FOCUS = 40, WS_ALL = 800;
+const WS = {s: null, ok: false, subs: new Set(), tries: 0, last: 0, ping: null, timer: null, since: 0, bytes: 0, msgs: 0, err: ''};
+const wsLive = c => WS.ok && WS.subs.has(c.sym) && Date.now() - c.wsAt < 20e3;
+const wsOn = () => S.live !== 'off' && typeof WebSocket === 'function' && !pausedHidden && !document.hidden;   // u pozadini alerte daje REST anketa
+const VIS = new Set();                                               // elementi (redovi, kartice) koji su na ekranu
+const IO = typeof IntersectionObserver === 'function'
+  ? new IntersectionObserver(es => { for(const e of es){ if(e.isIntersecting) VIS.add(e.target); else VIS.delete(e.target); } wsSoon(); }, {rootMargin: '150px 0px'}) : null;
+function watchEl(el){ if(IO) IO.observe(el); }
+function unwatchEl(el){ if(IO){ IO.unobserve(el); VIS.delete(el); } }
+function wsWanted(){
+  const want = new Set();
+  if(S.live === 'all' && !SAFE){ for(const c of COINS.values()) if(!c.delist && want.size < WS_ALL) want.add(c.sym); return want; }
+  if(COINS.has('BTCUSDT')) want.add('BTCUSDT');
+  const vis = [];
+  if(IO){ for(const el of VIS) if(el.isConnected && el.dataset.sym) vis.push(el.dataset.sym); }
+  else vis.push(...VIEW.slice(0, 15).map(c => c.sym));
+  for(const sym of vis){ if(want.size >= WS_FOCUS) break; if(COINS.has(sym)) want.add(sym); }
+  return want;
+}
+let wsSoonT = null;
+function wsSoon(){ if(!wsSoonT) wsSoonT = setTimeout(() => { wsSoonT = null; wsSync(); }, 700); }
+function wsSend(o){ try{ WS.s.send(JSON.stringify(o)); return true; }catch(e){ return false; } }
+function wsSync(){
+  if(!wsOn()){ wsClose(); return; }
+  if(!WS.s){ if(!WS.timer) wsOpen(); return; }
+  if(!WS.ok) return;
+  const want = wsWanted(), add = [], del = [];
+  for(const sym of want) if(!WS.subs.has(sym)) add.push(sym);
+  for(const sym of WS.subs) if(!want.has(sym)) del.push(sym);
+  for(let i = 0; i < del.length; i += 50) wsSend({op: 'unsubscribe', args: del.slice(i, i + 50).map(x => 'tickers.' + x)});
+  for(let i = 0; i < add.length; i += 50) wsSend({op: 'subscribe', args: add.slice(i, i + 50).map(x => 'tickers.' + x)});
+  for(const sym of del){ WS.subs.delete(sym); const c = COINS.get(sym); if(c){ c.wsAt = 0; markDirty(c); } }
+  for(const sym of add) WS.subs.add(sym);
+}
+function wsOpen(){
+  clearTimeout(WS.timer); WS.timer = null;
+  let s;
+  try{ s = new WebSocket(S.wsBase || WS_URL); }catch(e){ WS.err = String(e && e.message || e); wsRetry(); return; }
+  WS.s = s; WS.ok = false; WS.subs.clear();
+  s.onopen = () => {
+    if(WS.s !== s) return;
+    WS.ok = true; WS.tries = 0; WS.err = ''; WS.last = Date.now(); if(!WS.since) WS.since = Date.now();
+    clearInterval(WS.ping);
+    WS.ping = setInterval(() => {                                     // Bybit: ping na 20 s, bez poruka 50 s = nova veza
+      if(WS.s !== s) return;
+      wsSend({op: 'ping'});
+      if(Date.now() - WS.last > 50e3){ try{ s.close(); }catch(e){} }
+    }, 20e3);
+    wsSync(); renderStatus();
+  };
+  s.onmessage = e => { if(WS.s !== s) return; WS.last = Date.now(); WS.msgs++; WS.bytes += (e.data && e.data.length) || 0; wsMsg(e.data); };
+  s.onerror = () => { WS.err = 'veza nije uspela'; };
+  s.onclose = () => {
+    if(WS.s !== s) return;
+    clearInterval(WS.ping); WS.s = null; WS.ok = false;
+    for(const sym of WS.subs){ const c = COINS.get(sym); if(c) c.wsAt = 0; }
+    WS.subs.clear();
+    if(wsOn()) wsRetry();
+    renderStatus();
+  };
+}
+function wsRetry(){ clearTimeout(WS.timer); const d = Math.min(60e3, 1000*2**Math.min(WS.tries++, 6)); WS.timer = setTimeout(() => { WS.timer = null; wsSync(); }, d); }
+function wsClose(){
+  clearTimeout(WS.timer); WS.timer = null; clearInterval(WS.ping);
+  const s = WS.s; WS.s = null; WS.ok = false;
+  for(const sym of WS.subs){ const c = COINS.get(sym); if(c) c.wsAt = 0; }
+  WS.subs.clear();
+  if(s){ try{ s.close(); }catch(e){} }
+}
+function wsMsg(txt){
+  let m; try{ m = JSON.parse(txt); }catch(e){ return; }
+  if(!m || !m.topic){ if(m && m.success === false && m.op === 'subscribe') WS.err = String(m.ret_msg || 'pretplata odbijena'); return; }
+  const d = m.data;
+  if(!d || m.topic.lastIndexOf('tickers.', 0) !== 0) return;
+  const c = COINS.get(d.symbol || m.topic.slice(8)); if(!c) return;
+  c.wsAt = Date.now();
+  if(applyTick(c, d, +m.ts || srvNow(), false)){ computeChanges(c); markDirty(c); }
+}
+/* osvežavanje prikaza za coinove sa novom cenom: najviše 4 puta u sekundi (2.5 na telefonu) */
+const DIRTY = new Set(); let flushT = null;
+function markDirty(c){ DIRTY.add(c); if(!flushT) flushT = setTimeout(flushLive, IS_MOBILE ? 400 : 250); }
+function flushLive(){
+  flushT = null;
+  const vis = !document.hidden;
+  for(const c of DIRTY){
+    liveUpdate(c); rankCoin(c);
+    if(vis){ const tr = ROWS.get(c.sym); if(tr && tr.isConnected) fillRow(tr, c); }
+  }
+  if(vis) updateLive(DIRTY);
+  DIRTY.clear();
 }
 
 /* ====================== setupi ====================== */
@@ -346,7 +524,7 @@ async function ewCoin(c, force){
   for(const tf of S.ewTfs){
     const T = TF[tf], ms = T.min*60e3;
     let k = c.k[tf];
-    if(force || !k || k.length < 80 || Date.now() >= k[k.length-1].t + ms){ k = await klines(c.sym, T.iv, 300, P_EW); c.k[tf] = k; }
+    if(force || !k || k.length < 80 || srvNow() >= k[k.length-1].t + ms){ k = await klines(c.sym, T.iv, 300, P_EW); c.k[tf] = k; }
     else if(c.price) formUpdate(k, c.price);
     if(!k || k.length < 80) continue;
     const r = analyzeTF(k);
@@ -402,19 +580,19 @@ async function ewCycle(force = false){
     await oiP;
     ewAt = Date.now();
     for(const c of COINS.values()) rankCoin(c);
-    renderBest(true); renderTable(); setupAlerts(); renderBtc();
+    renderBest(true); renderTable(); renderBtc();
     clearErr();
   }catch(e){ showErr(e); }
   finally{ ewBusy = false; scheduleEW(); renderStatus(); }
 }
 function scheduleEW(){
   clearTimeout(ewTimer);
-  const minTf = Math.min(...S.ewTfs.map(t => TF[t].min)), ms = minTf*60e3, now = Date.now();
-  ewNextAt = Math.floor(now/ms)*ms + ms + 20e3;                     // 20 s posle zatvaranja sveće
-  ewTimer = setTimeout(() => { if(!document.hidden || S.bgRun) ewCycle(); }, ewNextAt - now);
+  const minTf = Math.min(...S.ewTfs.map(t => TF[t].min)), ms = minTf*60e3, sn = srvNow();
+  ewNextAt = Math.floor(sn/ms)*ms + ms + 20e3 - OFF;               // 20 s posle zatvaranja sveće (Bybit vreme), u vremenu telefona
+  ewTimer = setTimeout(() => { if(!document.hidden || S.bgRun) ewCycle(); }, Math.max(1000, ewNextAt - Date.now()));
 }
 
-/* Fokus: setupi 5W posle vrha proveravaju se svakog minuta (okidač, potvrda, poništenje) */
+/* Fokus: setupi 5W posle vrha proveravaju se svakog minuta (okidač, potvrda, poništenje), samo za prikaz */
 let focusTimer = null;
 async function focusLoop(){
   clearTimeout(focusTimer);
@@ -430,7 +608,6 @@ async function focusLoop(){
           const cache = c.low[low], merged = mergeK(cache && cache.k, fresh);
           c.low[low] = {k: merged, at: cache ? cache.at : Date.now()};
           x.live = s1Live(x, c.k[x.tf], merged, atr(merged, 14), lowMin, c.price);
-          triggerAlert(c, x);
         }
         rankCoin(c);
       }));
@@ -506,7 +683,7 @@ function renderStatus(){
   live.className = 'live ' + (pausedHidden || cooling() ? 'pause' : ok ? 'ok' : 'bad');
   const parts = [];
   if(cooling()) parts.push(`Pauza zbog Bybita do ${hhmm(coolUntil)}`);
-  else parts.push(pausedHidden ? 'Pauza (u pozadini)' : lastPoll ? `Uživo · cene ${hhmmss(lastPoll)}` : 'Povezujem…');
+  else parts.push(pausedHidden ? 'Pauza (u pozadini)' : lastPoll ? `Uživo · cene ${hhmmss(lastPoll)}${WS.ok && WS.subs.size ? ` · WS ${WS.subs.size}` : ''}` : 'Povezujem…');
   if(SAFE) parts.push('bezbedni režim');
   else {
     if(ewBusy) parts.push(`setupi ${Math.round(ewProg*100)}%`);
@@ -516,7 +693,17 @@ function renderStatus(){
   }
   $('#liveTxt').textContent = parts.join(' · ');
   setProg(SAFE ? 0 : ewBusy ? ewProg : !seedDone ? seedProg : refsRun ? refsProg : 0);
+  renderLiveInfo();
   bootDone();
+}
+function renderLiveInfo(){
+  const el = $('#liveInfo'); if(!el) return;
+  const parts = [];
+  if(S.live === 'off') parts.push(`WebSocket je isključen: cene se osvežavaju svakih ${S.pollSec} s.`);
+  else if(WS.ok){ const min = (Date.now() - WS.since)/60e3, mb = WS.bytes/1048576; parts.push(`WebSocket: ${WS.subs.size} coinova uživo · primljeno ${mb.toFixed(1)} MB${min > 3 ? ` (oko ${Math.max(1, Math.round(mb/min*60))} MB na sat)` : ''}.`); }
+  else parts.push(`WebSocket nije povezan${WS.err ? ' (' + WS.err + ')' : ''}: cene stižu preko REST-a svakih ${S.pollSec} s.`);
+  if(OFFS.length) parts.push(`Sat ${IS_MOBILE ? 'telefona' : 'uređaja'} ${Math.abs(OFF) < 500 ? 'se slaže sa Bybitom' : (OFF > 0 ? 'kasni ' : 'žuri ') + (Math.abs(OFF)/1000).toFixed(1) + ' s za Bybitom (skener to ispravlja)'}.`);
+  el.textContent = parts.join(' ');
 }
 /* čuvar pokretanja: prvo učitavanje je prošlo bez gašenja */
 function bootDone(){
@@ -529,12 +716,12 @@ function clearErr(){ $('#err').textContent = ''; }
 function renderBtc(){
   const b = CTX.btc, c = COINS.get('BTCUSDT');
   if(!b){ return; }
-  const price = c && c.price ? c.price : b.price;
+  const price = c && c.price ? px(c) : fp(b.price);
   $('#btc').innerHTML = `
     <div class="btcrow">
-      ${tvA('BTCUSDT', '1h', '<b>BTCUSDT.P</b>', 'sym')} <b class="lpx" data-sym="BTCUSDT">${esc(fp(price))}</b>
-      <span class="${cls(c && c.chg.h1)}">1h ${esc(fpc(c && c.chg.h1))}</span>
-      <span class="${cls(c && c.chg.d1)}">1D ${esc(fpc(c && c.chg.d1))}</span>
+      ${tvA('BTCUSDT', '1h', '<b>BTCUSDT.P</b>', 'sym')} <b class="lpx" data-sym="BTCUSDT">${esc(price)}</b>
+      <span class="lpc ${cls(c && c.chg.h1)}" data-sym="BTCUSDT" data-k="h1" data-l="1h" data-c="pn">1h ${esc(fpc(c && c.chg.h1, 2))}</span>
+      <span class="lpc ${cls(c && c.chg.d1)}" data-sym="BTCUSDT" data-k="d1" data-l="1D" data-c="pn">1D ${esc(fpc(c && c.chg.d1, 2))}</span>
       <span class="pill ${b.bias === 'LONG' ? 'long' : 'short'}">Prednost: ${b.bias === 'LONG' ? 'longovi' : 'shortovi'}</span>
       <span class="small muted">EWO 1h ${esc(fp(b.e1))} · 4h ${esc(fp(b.e4))} · RSI 1h ${b.r1.toFixed(0)}</span>
     </div>
@@ -576,7 +763,7 @@ function setupCard(c, x, full){
       <span class="pts">${x.points}/5${x.mult ? ' → ' + x.mult + 'R' : ''}</span></div>
     <div class="bs">${esc(x.status)}</div>
     <div class="kv">
-      ${kv('Cena', `<span class="lpx" data-sym="${esc(c.sym)}">${esc(fp(c.price))}</span>`)}
+      ${kv('Cena', `<span class="lpx" data-sym="${esc(c.sym)}">${esc(px(c))}</span>`)}
       ${x.zone ? kv(x.phase === 'A' ? 'Zona ulaza' : x.setup === 1 ? 'Zona završetka W5' : 'Zona', esc(zone)) : ''}
       ${kv('Stop', esc(fp(x.stop)) + (x.stopPct ? ` <small>${x.stopPct.toFixed(2)}%</small>` : ''), 'neg')}
       ${kv('Cilj 1', esc(fp(x.t1)) + (x.rr1 != null ? ` <small>${x.rr1.toFixed(1)}R</small>` : ''), 'pos')}
@@ -602,13 +789,13 @@ function moverCard(c){
   const hot = WINS.slice(0, 6).filter(w => c.chg[w.k] != null && Math.abs(c.chg[w.k]) >= S.thr[w.k]);
   const top = hot.sort((a,b) => Math.abs(c.chg[b.k])/S.thr[b.k] - Math.abs(c.chg[a.k])/S.thr[a.k])[0];
   const oi = !top && c.oi4 != null;
-  const head = top ? `${c.chg[top.k] > 0 ? '▲' : '▼'} ${fpc(c.chg[top.k])} za ${top.l}` : `OI ${c.oi4 > 0 ? 'raste' : 'pada'} ${fpc(c.oi4)} (4h)`;
+  const head = top ? `${c.chg[top.k] > 0 ? '▲' : '▼'} ${fpc(c.chg[top.k], 2)} za ${top.l}` : `OI ${c.oi4 > 0 ? 'raste' : 'pada'} ${fpc(c.oi4)} (4h)`;
   const pump = top && c.chg[top.k] > 0;
   return `<article class="bc mover" data-sym="${esc(c.sym)}">
     <div class="bh">${tvA(c.sym, top ? (top.l === '1D' ? '1h' : top.l) : '15m', esc(c.sym) + '.P', 'sym')}
       <span class="badge ${pump ? 'up' : oi ? 'oi' : 'dn'}">${esc(head)}</span>
-      <b class="lpx" data-sym="${esc(c.sym)}">${esc(fp(c.price))}</b></div>
-    <div class="chgrow">${WINS.slice(0, 6).map(w => `<span class="${heat(c.chg[w.k], S.thr[w.k])}">${w.l} ${esc(fpc(c.chg[w.k]))}</span>`).join('')}</div>
+      <b class="lpx" data-sym="${esc(c.sym)}">${esc(px(c))}</b></div>
+    <div class="chgrow">${WINS.slice(0, 6).map(w => `<span class="lpc ${heat(c.chg[w.k], S.thr[w.k])}" data-sym="${esc(c.sym)}" data-k="${w.k}" data-l="${w.l}">${w.l} ${esc(fpc(c.chg[w.k], 2))}</span>`).join('')}</div>
     <div class="bs small muted">${pump ? 'Nagli rast: prati da li se razvija talas 5 za 5W short.' : top ? 'Nagli pad: prati kraj impulsa nadole (5W long u ogledalu).' : `Pravi OI ${esc(fpc(c.trueOI))}. Likvidan coin sa aktivnošću (korak 4).`}
       ${c.oi4 != null ? ` OI 4h ${esc(fpc(c.oi4))}.` : ''} Funding ${c.f8 != null ? c.f8.toFixed(4) + '%' : '–'}.</div>
   </article>`;
@@ -624,11 +811,19 @@ function renderBest(force){
   const nLiq = S.ewMax > 0 && !S.ewAll ? [...COINS.values()].filter(c => c.liquid).length : 0;
   $('#bestInfo').textContent = (ewAt ? `${nSet} sa setupom · ${list.length} prikazano` : 'Tražim setupe…')
     + (nLiq > S.ewMax ? ` · setupi samo na ${S.ewMax} od ${nLiq} likvidnih (Podešavanja)` : '');
+  box.querySelectorAll('.bc[data-sym]').forEach(unwatchEl);
   box.innerHTML = list.length ? list.map(c => c.best && c.setupPrio >= Math.max(moverPrio(c), oiPrio(c)) ? setupCard(c, c.best, true) : moverCard(c)).join('')
     : `<div class="empty">${ewAt ? 'Trenutno nema setupa ni velikih pomeranja. Skener nastavlja da prati.' : 'Skener traži setupe…'}</div>`;
+  box.querySelectorAll('.bc[data-sym]').forEach(watchEl);
 }
-function updateLive(){
-  document.querySelectorAll('.lpx').forEach(el => { const c = COINS.get(el.dataset.sym); if(c && c.price) el.textContent = fp(c.price); });
+function updateLive(only){                                          // cene i procenti u karticama i BTC traci
+  document.querySelectorAll('.lpx').forEach(el => { const c = COINS.get(el.dataset.sym); if(c && c.price && (!only || only.has(c))) el.textContent = px(c); });
+  document.querySelectorAll('.lpc').forEach(el => {
+    const c = COINS.get(el.dataset.sym); if(!c || (only && !only.has(c))) return;
+    const k = el.dataset.k, v = c.chg[k], txt = el.dataset.l + ' ' + fpc(v, 2), cl = 'lpc ' + (el.dataset.c === 'pn' ? cls(v) : heat(v, S.thr[k]));
+    if(el.textContent !== txt) el.textContent = txt;
+    if(el.className !== cl) el.className = cl;
+  });
 }
 
 /* ====================== prikaz: tabela svih coinova ====================== */
@@ -663,7 +858,7 @@ function rowFor(c){
   if(!tr){
     tr = document.createElement('tr'); tr.dataset.sym = c.sym;
     tr.innerHTML = COLS.map(col => `<td class="${col.k === 'sym' ? 'c-sym' : col.k === 'sig' ? 'c-sig' : 'num'}"></td>`).join('');
-    ROWS.set(c.sym, tr);
+    ROWS.set(c.sym, tr); watchEl(tr);
   }
   return tr;
 }
@@ -687,10 +882,12 @@ function fillRow(tr, c){
   const pc = td[1];
   if(c.price !== tr._p){
     if(tr._p != null){ const up = c.price > tr._p; tr._fl = !tr._fl; pc.className = 'num ' + (up ? (tr._fl ? 'fu1' : 'fu2') : (tr._fl ? 'fd1' : 'fd2')); }
-    pc.textContent = fp(c.price); tr._p = c.price;
+    pc.textContent = px(c); tr._p = c.price;
   }
+  const lv = wsLive(c) ? '1' : '';
+  if(pc.dataset.ws !== lv) pc.dataset.ws = lv;
   let i = 2;
-  for(const w of WINS){ const v = c.chg[w.k], cell = td[i++]; const txt = fpc(v), cl = 'num ' + heat(v, S.thr[w.k]); if(cell.textContent !== txt) cell.textContent = txt; if(cell.className !== cl) cell.className = cl; }
+  for(const w of WINS){ const v = c.chg[w.k], cell = td[i++]; const txt = fpc(v, 2), cl = 'num ' + heat(v, S.thr[w.k]); if(cell.textContent !== txt) cell.textContent = txt; if(cell.className !== cl) cell.className = cl; }
   td[i++].textContent = fm(c.turn);
   td[i++].textContent = fm(c.oiv);
   const o4 = td[i++]; o4.textContent = fpc(c.oi4); o4.className = 'num ' + cls(c.oi4);
@@ -783,7 +980,6 @@ function chartSVG(c, ind, cand, tfMin){
 /* ====================== alerti ====================== */
 let ALOG = LS.get('alog', []);
 const SEEN = LS.get('seen', {});
-const WATCH = LS.get('watch', {});              // 5W setupi za koje je poslat alert: prati poništenje
 const seen = (key, ttl = 12*3600e3) => SEEN[key] && Date.now() - SEEN[key] < ttl;
 const mark = key => { SEEN[key] = Date.now(); };
 function saveSeen(){ const now = Date.now(); for(const k in SEEN) if(now - SEEN[k] > 36*3600e3) delete SEEN[k]; LS.set('seen', SEEN); }
@@ -793,6 +989,7 @@ async function initSW(){
 }
 let audioCtx = null;
 function beep(lvl){
+  if(APP && document.hidden) return;                                // u pozadini zvuk i vibraciju daje Android obaveštenje
   try{
     const C = window.AudioContext || window.webkitAudioContext; if(!C) return;
     audioCtx = audioCtx || new C();
@@ -803,9 +1000,11 @@ function beep(lvl){
       o.connect(g); g.connect(ac.destination); o.start(t0); o.stop(t0 + 0.17);
     });
   }catch(e){}
-  try{ navigator.vibrate && navigator.vibrate(lvl >= 3 ? [300, 100, 300, 100, 300] : lvl === 2 ? [200, 100, 200] : [120]); }catch(e){}
+  const vib = lvl >= 3 ? [300, 100, 300, 100, 300] : lvl === 2 ? [200, 100, 200] : [120];
+  try{ if(APP && APP.vibrate) APP.vibrate(vib.join(',')); else if(navigator.vibrate) navigator.vibrate(vib); }catch(e){}
 }
 function browserNotify(item){
+  if(APP){ try{ APP.notify(String(item.title), String(item.body || ''), item.lvl | 0, item.url || '', String(item.key || item.title)); }catch(e){} return; }
   if(!('Notification' in window) || Notification.permission !== 'granted') return;
   const opts = {body: item.body, tag: item.key || item.title, data: {url: item.url}, renotify: item.lvl >= 2, requireInteraction: item.lvl >= 3};
   try{ if(SWREG) SWREG.showNotification(item.title, opts); else new Notification(item.title, opts); }catch(e){}
@@ -813,12 +1012,12 @@ function browserNotify(item){
 /* ntfy.sh besplatno: 250 poruka dnevno; preteranim slanjem rizikuješ privremenu blokadu IP adrese */
 const NTFY_MAX = 250;
 function ntfyDay(){ const d = LS.get('ntfyDay', {d: '', n: 0}); return d.d === todayKey() ? d : {d: todayKey(), n: 0}; }
-function ntfyAllowed(lvl){ const n = ntfyDay().n; return n < 200 || (n < 240 && lvl >= 2) || (n < NTFY_MAX && lvl >= 3); }
+function ntfyAllowed(lvl){ const n = ntfyDay().n; return n < 200 || (n < NTFY_MAX && lvl >= 2); }
 function ntfyCount(){ const d = ntfyDay(); d.n++; LS.set('ntfyDay', d); renderNtfyInfo(); }
 function renderNtfyInfo(){
   const t = S.ntfy.topic, el = $('#ntfyInfo'); if(!el) return;
   const n = ntfyDay().n;
-  const lim = n >= NTFY_MAX ? ' Dnevna granica je dostignuta: ntfy nastavlja sutra, ostali kanali rade.' : n >= 240 ? ' Sada šaljem samo okidače.' : n >= 200 ? ' Sada šaljem samo važne alerte, bez movera.' : '';
+  const lim = n >= NTFY_MAX ? ' Dnevna granica je dostignuta: ntfy nastavlja sutra, ostali kanali rade.' : n >= 200 ? ' Sada šaljem samo jaka pomeranja (2× prag), BTC, vesti i pregled.' : '';
   el.textContent = t ? `Danas poslato ${n} od ${NTFY_MAX} (besplatni ntfy.sh).${lim}` : 'Upiši ili napravi naziv teme.';
   $('#ntfySub').hidden = !t; $('#ntfyCopy').hidden = !t;
   if(t) $('#ntfySub').href = 'ntfy://ntfy.sh/' + encodeURIComponent(t) + '?display=' + encodeURIComponent('EW Skener');
@@ -878,63 +1077,6 @@ function renderAlog(){
   $('#alog').innerHTML = ALOG.length ? ALOG.slice(0, 40).map(a => `<div class="al lvl${a.lvl}"><time>${hhmm(a.t)}</time><div><b>${esc(a.title)}</b><span>${esc(a.body).replace(/\n/g, ' · ')}</span>${a.url ? ` <a href="${esc(a.url)}" target="_blank" rel="noopener">otvori</a>` : ''}</div></div>`).join('')
     : '<div class="empty">Još nema alerta.</div>';
 }
-function lvlLine(x, c){
-  const z = x.zone ? `Zona ${fp(Math.min(...x.zone))}–${fp(Math.max(...x.zone))} · ` : '';
-  return `${z}Stop ${fp(x.stop)}${x.stopPct ? ` (${x.stopPct.toFixed(2)}%)` : ''} · C1 ${fp(x.t1)}${x.rr1 != null ? ` (${x.rr1.toFixed(1)}R)` : ''} · C2 ${fp(x.t2)}${x.rr2 != null ? ` (${x.rr2.toFixed(1)}R)` : ''}`;
-}
-function triggerAlert(c, x){
-  const L = x.live;
-  if(!S.al.trigger || !L || !L.trigger || c.excl) return;
-  if(x.dir === 'LONG' && !S.al.s1long) return;
-  const key = `T|${c.sym}|${x.tf}|${x.dir}|${x.pts[0].t}|${L.trigT}`;
-  if(seen(key)) return; mark(key); saveSeen();
-  notify(3, `🔴 OKIDAČ 5W ${x.dir} · ${c.sym}.P · ${x.tf}`,
-    `Cena ${fp(c.price)} u zoni ulaza, Composite Index presekao proseke (${TF[x.tf].low}).\n${lvlLine(x, c)}\nOcena ${x.points}/5 → ${x.mult}R${x.size ? ` · pozicija ~${grp(x.size)} USDT` : ''}`,
-    tvWeb(c.sym, TF[x.tf].low), key);
-}
-function setupAlerts(){
-  for(const c of COINS.values()){
-    if(c.excl || c.delist) continue;
-    for(const x of c.setups){
-      if(!x.prio) continue;
-      const id = `${c.sym}|${x.tf}|${x.setup}|${x.dir}|${x.pts[0].t}`;
-      const p5 = x.pts[x.pts.length-1];
-      if(x.setup === 1){
-        if(x.dir === 'LONG' && !S.al.s1long) continue;
-        if(x.phase === 'A' && x.isA && S.al.s1A && !seen('A|' + id + '|' + p5.t)){
-          mark('A|' + id + '|' + p5.t);
-          WATCH[id] = {sym: c.sym, tf: x.tf, dir: x.dir, inval: x.inval, sgn: x.sgn, t: Date.now()};
-          notify(2, `${x.dir === 'SHORT' ? '🔻' : '🔺'} 5W ${x.dir} u zoni · ${c.sym}.P · ${x.tf}`,
-            `${x.status}\n${lvlLine(x, c)}\nOcena ${x.points}/5 → ${x.mult}R · EWO W5 ${Math.round((x.ewoRatio || 0)*100)}% W3${x.live && x.live.confirm5 ? ` · 5 talasa protiv na ${TF[x.tf].low} ✓` : ''}${x.multiTf && x.multiTf.length ? ` · isto na ${x.multiTf.join(', ')}` : ''}`,
-            tvWeb(c.sym, x.tf), id);
-        }
-        if(x.phase === 'A') triggerAlert(c, x);
-        if(x.phase === 'B' && x.inZone && S.al.s1B && !x.blocks.length && !seen('B|' + id)){
-          mark('B|' + id);
-          notify(2, `🟡 Priprema 5W ${x.dir} · ${c.sym}.P · ${x.tf}`,
-            `Talas 5 je u zoni završetka ${fp(Math.min(...x.zone))}–${fp(Math.max(...x.zone))} (${(x.ratio5 || 0).toFixed(2)} × W1), EWO W5 ${Math.round((x.ewoRatio || 0)*100)}% W3.\nČekaj vrh, 5 talasa protiv i povratak u zonu 50–61.8%. Cena ${fp(c.price)}.`,
-            tvWeb(c.sym, x.tf), id);
-        }
-      } else if(x.isA && S.al.s23 && !seen('A|' + id)){
-        mark('A|' + id);
-        notify(2, `🟢 ${SETUP_SHORT[x.setup]} ${x.dir} · ${c.sym}.P · ${x.tf}`, `${x.status}\n${lvlLine(x, c)}\nOcena ${x.points}/5 → ${x.mult}R`, tvWeb(c.sym, x.tf), id);
-      }
-    }
-  }
-  saveSeen(); LS.set('watch', WATCH);
-}
-function watchAlerts(){
-  let ch = false;
-  for(const [id, w] of Object.entries(WATCH)){
-    if(Date.now() - w.t > 24*3600e3){ delete WATCH[id]; ch = true; continue; }
-    const c = COINS.get(w.sym); if(!c || !c.price) continue;
-    if(w.sgn*c.price > w.sgn*w.inval){
-      delete WATCH[id]; ch = true;
-      if(S.al.invalid) notify(2, `⚪ Poništeno: 5W ${w.dir} · ${w.sym}.P · ${w.tf}`, `Cena ${fp(c.price)} je prešla vrh talasa 5 (${fp(w.inval)}). Izađi ili ne ulazi; prebrojavanje tek posle izlaska.`, tvWeb(w.sym, w.tf), 'I|' + id);
-    }
-  }
-  if(ch) LS.set('watch', WATCH);
-}
 const MSTATE = LS.get('mstate', {});
 let moverArmed = false;
 function moverPass(fire){
@@ -961,9 +1103,10 @@ function moverAlerts(){
   if(!fired.length) return;
   fired.sort((a,b) => Math.abs(b.v)/S.thr[b.w.k] - Math.abs(a.v)/S.thr[a.w.k]);
   const top = fired[0];
-  const lines = fired.slice(0, 10).map(f => `${f.c.sym}.P ${fpc(f.v)} za ${f.w.l}${f.v > 0 ? ' (pump: prati talas 5)' : ' (dump)'}`);
+  const lines = fired.slice(0, 10).map(f => `${f.c.sym}.P ${fpc(f.v, 2)} za ${f.w.l} · ${px(f.c)}${f.v > 0 ? ' (pump: prati talas 5)' : ' (dump)'}`);
   if(fired.length > 10) lines.push(`…i još ${fired.length - 10}`);
-  notify(1, `⚡ Moveri (${fired.length})`, lines.join('\n'), tvWeb(top.c.sym, top.w.l === '1D' ? '1h' : top.w.l), 'M|' + top.c.sym + '|' + top.w.k);
+  const big = fired.some(f => Math.abs(f.v) >= 2*S.thr[f.w.k]);       // 2× prag: važniji alert
+  notify(big ? 2 : 1, `⚡ Moveri (${fired.length})${big ? ' · jako' : ''}`, lines.join('\n'), tvWeb(top.c.sym, top.w.l === '1D' ? '1h' : top.w.l), 'M|' + top.c.sym + '|' + top.w.k);
 }
 function alertBtc(prev, cur){
   const last = LS.get('btcBias', null);
@@ -993,7 +1136,7 @@ function newsAlerts(){
   }
 }
 function digestCheck(){
-  if(!S.al.digest || !ewAt) return;
+  if(!S.al.digest || !lastPoll || (!SAFE && !seedDone)) return;
   const now = nowMin();
   for(const t of parseTimes(S.digestTimes)){
     const diff = now - (t.h*60 + t.m), key = 'D|' + todayKey() + '|' + t.s;
@@ -1001,28 +1144,27 @@ function digestCheck(){
   }
 }
 function sendDigest(label){
-  const b = CTX.btc, btc = COINS.get('BTCUSDT');
-  const list = [...COINS.values()].filter(c => c.prio > 0).sort((a,b) => b.prio - a.prio).slice(0, 6);
-  const lines = [];
-  if(b) lines.push(`BTC ${fp(btc ? btc.price : b.price)} · 1D ${fpc(btc && btc.chg.d1)} · prednost ${b.bias}${b.strong ? ' · jak impuls' : ''}`);
-  const s1s = [...COINS.values()].filter(c => c.setups.some(x => x.setup === 1 && x.dir === 'SHORT' && x.prio > 0)).length;
-  lines.push(`5W short: ${s1s} coinova u zoni ili pripremi`);
-  for(const c of list) lines.push(c.best && c.setupPrio >= moverPrio(c) ? `• ${c.sym}.P ${setupTag(c.best)} (${c.best.points}/5)` : `• ${c.sym}.P 1h ${fpc(c.chg.h1)} · 4h ${fpc(c.chg.h4)} · 1D ${fpc(c.chg.d1)}`);
+  const b = CTX.btc, btc = COINS.get('BTCUSDT'), lines = [];
+  if(btc) lines.push(`BTC ${px(btc)} · 1h ${fpc(btc.chg.h1, 2)} · 1D ${fpc(btc.chg.d1, 2)}${b ? ` · prednost ${b.bias}${b.strong ? ' · jak impuls' : ''}` : ''}`);
+  const live = [...COINS.values()].filter(c => !c.excl && !c.delist);
+  const mv = live.filter(c => moverPrio(c) > 0).sort((a, b) => moverPrio(b) - moverPrio(a));
+  lines.push(mv.length ? `Preko praga: ${mv.length} coinova` : 'Nijedan coin nije preko praga.');
+  for(const c of mv.slice(0, 6)) lines.push(`• ${c.sym}.P ${px(c)} · 5m ${fpc(c.chg.m5, 2)} · 1h ${fpc(c.chg.h1, 2)} · 4h ${fpc(c.chg.h4, 2)} · 1D ${fpc(c.chg.d1, 2)}`);
+  const liq = live.filter(c => c.liquid && c.chg.h4 != null).sort((a, b) => b.chg.h4 - a.chg.h4);
+  if(liq.length >= 6){
+    const f = c => `${c.sym.replace(/USDT$/, '')} ${fpc(c.chg.h4, 2)}`;
+    lines.push(`4h najjači: ${liq.slice(0, 3).map(f).join(', ')}`);
+    lines.push(`4h najslabiji: ${liq.slice(-3).reverse().map(f).join(', ')}`);
+  }
   notify(2, `📋 Pregled ${label}`, lines.join('\n'), location.href.split('#')[0], 'DIG');
 }
 
 /* ====================== UI: alerti i podešavanja ====================== */
 const AL_ITEMS = [
-  ['trigger', 'Okidač 5W: Composite Index preseče proseke u zoni ulaza (najvažnije)'],
-  ['s1A', '5W setup u zoni ulaza (posle vrha W5, ocena 4/5 ili 5/5)'],
-  ['s1B', 'Priprema: talas 5 ušao u zonu završetka (0.618–1.0 × W1)'],
-  ['s1long', '5W i za long (impuls nadole, u ogledalu)'],
-  ['s23', 'Setup 2 i Setup 3 u zoni'],
-  ['invalid', 'Poništenje: cena pređe vrh talasa 5 posle alerta'],
-  ['movers', 'Moveri: promena veća od praga za izabrane TF-ove'],
+  ['movers', 'Moveri: promena veća od praga za izabrane TF-ove (2× prag je važan alert)'],
   ['btc', 'BTC: promena prednosti (EWO 1h) i jak impuls'],
   ['news', 'Vesti: 30 min pre vremena koje upišeš'],
-  ['digest', 'Pregled u zadato vreme'],
+  ['digest', 'Pregled tržišta u zadato vreme'],
 ];
 function renderAlertsUI(){
   $('#alItems').innerHTML = AL_ITEMS.map(([k, l]) => `<label class="chk"><input type="checkbox" data-al="${k}" ${S.al[k] ? 'checked' : ''}> <span>${esc(l)}</span></label>`).join('');
@@ -1037,6 +1179,12 @@ function renderAlertsUI(){
 }
 function notifState(){
   const el = $('#notifState');
+  if(APP){
+    const st = appInfo().notif;
+    el.textContent = st === 'granted' ? (S.al.notif ? 'Uključeno (Android obaveštenja).' : 'Dozvoljeno, isključeno.') : st === 'denied' ? 'Blokirano: Podešavanja telefona → Aplikacije → EW Skener → Obaveštenja.' : '';
+    $('#notifBtn').textContent = S.al.notif && st === 'granted' ? 'Isključi obaveštenja' : 'Uključi obaveštenja';
+    return;
+  }
   if(!('Notification' in window)){ el.textContent = 'Ovaj browser ne podržava obaveštenja.'; return; }
   el.textContent = Notification.permission === 'granted' ? (S.al.notif ? 'Uključeno.' : 'Dozvoljeno, isključeno.') : Notification.permission === 'denied' ? (IS_GECKO ? 'Blokirano. IronFox po defaultu blokira obaveštenja sajtova: dozvoli ih za ovaj sajt u podešavanjima IronFox-a ili se osloni na ntfy.' : 'Blokirano u podešavanjima browsera.') : '';
   $('#notifBtn').textContent = S.al.notif && Notification.permission === 'granted' ? 'Isključi obaveštenja browsera' : 'Uključi obaveštenja browsera';
@@ -1063,6 +1211,13 @@ function bindAlertsUI(){
     try{ navigator.clipboard.writeText(S.ntfy.topic).then(done, () => { inp.focus(); inp.select(); }); }catch(e){ inp.focus(); inp.select(); }
   };
   $('#notifBtn').onclick = async () => {
+    if(APP){
+      const st = appInfo().notif;
+      if(S.al.notif && st === 'granted'){ S.al.notif = false; saveS(); return notifState(); }
+      if(st === 'granted'){ S.al.notif = true; saveS(); notifState(); browserNotify({title: 'EW Skener', body: 'Obaveštenja su uključena.', lvl: 1, key: 'ON'}); return; }
+      try{ APP.requestNotif(); }catch(e){}
+      return;
+    }
     if(!('Notification' in window)) return;
     if(S.al.notif && Notification.permission === 'granted'){ S.al.notif = false; saveS(); return notifState(); }
     const p = await Notification.requestPermission();
@@ -1094,8 +1249,10 @@ const SET_FIELDS = [
   {k:'riskPct', l:'R = % početnog stanja', t:'num', step:0.1},
   {k:'feesPct', l:'Provizije ulaz + izlaz (%)', t:'num', step:0.005},
   {k:'minStopPct', l:'Najmanji stop (%)', t:'num', step:0.05},
-  {k:'pollSec', l:'Osvežavanje cena', t:'sel', opts:[[5,'svakih 5 s'],[10,'svakih 10 s'],[30,'svakih 30 s'],[60,'svakog minuta']]},
-  {k:'bgRun', l:'Radi i kad je kartica u pozadini (za alerte na računaru)', t:'chk'},
+  {k:'live', l:'Cene uživo (WebSocket)', t:'sel', opts:[['focus','coinovi na ekranu (preporuka)'],['all','svi coinovi (mnogo interneta)'],['off','isključeno']]},
+  {k:'pollSec', l:'Osvežavanje svih cena (REST)', t:'sel', opts:[[3,'svake 3 s'],[5,'svakih 5 s'],[10,'svakih 10 s'],[30,'svakih 30 s'],[60,'svakog minuta']]},
+  {k:'bgRun', l: APP ? 'Radi u pozadini i kad je ekran ugašen (stalno obaveštenje, troši bateriju)' : 'Radi i kad je kartica u pozadini (za alerte na računaru)', t:'chk'},
+  {k:'keepScreen', l:'Ekran se ne gasi dok je skener otvoren', t:'chk', app:true},
   {k:'ewMax', l:'Setupi se traže na', t:'sel', opts:[[0,'svim likvidnim coinovima'],[120,'120 najprometnijih likvidnih'],[60,'60 najprometnijih likvidnih (slab telefon)']]},
   {k:'ewAll', l:'Setupi i za nelikvidne coinove (mnogo više zahteva)', t:'chk'},
   {k:'exclude', l:'Isključi coinove (zarezom)', t:'text'},
@@ -1107,7 +1264,7 @@ const TF_EW = ['5m', '15m', '30m', '1h', '2h', '4h'];
 function renderSettings(){
   $('#ewTfs').innerHTML = TF_EW.map(t => `<button class="chip" data-tf="${t}" aria-pressed="${S.ewTfs.includes(t)}">${t}</button>`).join('');
   $('#ewTfInfo').textContent = 'Struktura → podtalasi: ' + S.ewTfs.map(t => `${t} → ${TF[t].low}`).join(' · ') + '. Do 3 TF-a.';
-  $('#settings').innerHTML = SET_FIELDS.map(f => {
+  $('#settings').innerHTML = SET_FIELDS.filter(f => !f.app || APP).map(f => {
     const id = 'set-' + f.k, v = S[f.k];
     if(f.t === 'chk') return `<label class="chk wide"><input type="checkbox" id="${id}" data-k="${f.k}" ${v ? 'checked' : ''}> <span>${esc(f.l)}</span></label>`;
     if(f.t === 'sel') return `<label>${esc(f.l)}<select id="${id}" data-k="${f.k}">${f.opts.map(([ov, ol]) => `<option value="${ov}" ${String(v) === String(ov) ? 'selected' : ''}>${esc(ol)}</option>`).join('')}</select></label>`;
@@ -1123,6 +1280,8 @@ function bindSettings(){
     saveS();
     if(k === 'theme') applyTheme();
     if(k === 'pollSec') pollLoop();
+    if(k === 'live'){ wsSync(); renderStatus(); }
+    if(k === 'bgRun' || k === 'keepScreen'){ appSync(); wsSync(); }
     if(k === 'apiBase') detectApi();
     if(k === 'tvMode'){ ROWS.forEach(tr => { tr._init = false; }); renderTable(); renderBest(true); }
     if(k === 'ewAll' && !ewBusy) ewCycle();
@@ -1134,7 +1293,7 @@ function bindSettings(){
     else { if(S.ewTfs.length >= 3) return; S.ewTfs = TF_EW.filter(x => x === t || S.ewTfs.includes(x)); }
     saveS(); renderSettings(); if(!ewBusy) ewCycle();
   });
-  $('#resetSettings').onclick = () => { const keep = {tg: S.tg, ntfy: S.ntfy, wa: S.wa}; S = merge(DEF, keep); saveS(); renderSettings(); renderAlertsUI(); renderTable(); };
+  $('#resetSettings').onclick = () => { const keep = {tg: S.tg, ntfy: S.ntfy, wa: S.wa, sv: S.sv}; S = merge(DEF, keep); saveS(); renderSettings(); renderAlertsUI(); renderTable(); appSync(); wsSync(); };
 }
 function applyTheme(){
   if(S.theme === 'auto') document.documentElement.removeAttribute('data-theme');
@@ -1162,13 +1321,14 @@ function bindTable(){
 }
 
 /* ====================== petlje ====================== */
-let pollTimer = null, pausedHidden = false;
+let pollTimer = null, pausedHidden = false, pollDue = 0;
+function pollAt(ms){ clearTimeout(pollTimer); pollDue = Date.now() + ms; pollTimer = setTimeout(pollLoop, ms); }
 async function pollLoop(){
-  clearTimeout(pollTimer);
+  clearTimeout(pollTimer); pollDue = 0;
   if(pausedHidden) return;
   if(cooling()){                                                     // ništa ne šalji dok traje pauza
     showErr(new FatalErr(coolMsg())); renderStatus();
-    pollTimer = setTimeout(pollLoop, coolUntil - Date.now() + 2000);
+    pollAt(coolUntil - Date.now() + 2000);
     return;
   }
   try{
@@ -1177,20 +1337,50 @@ async function pollLoop(){
     if(gap > 150e3 && seedDone){ moverArmed = false; seedAll().catch(showErr); }      // rupa u praćenju: nova istorija
     else if(!seedDone && !seedRun && polls % 30 === 0) seedAll().catch(showErr);     // prethodni pokušaj nije uspeo
     for(const c of COINS.values()){ liveUpdate(c); rankCoin(c); }
-    moverAlerts(); watchAlerts(); newsAlerts(); digestCheck();
-    updateTable(); renderBest(); renderBtc();
+    moverAlerts(); newsAlerts(); digestCheck();
+    if(!document.hidden){ updateTable(); renderBest(); renderBtc(); }
+    wsSync();
     clearErr();
   }catch(e){ showErr(e); }
   renderStatus();
-  pollTimer = setTimeout(pollLoop, (document.hidden ? Math.max(30, S.pollSec) : S.pollSec)*1000);
+  const sec = S.live === 'all' && WS.ok ? Math.max(30, S.pollSec) : S.pollSec;   // svi coinovi na WS-u: REST samo za OI, funding i promet
+  pollAt((document.hidden ? Math.max(30, sec) : sec)*1000);
 }
 document.addEventListener('visibilitychange', () => {
   if(document.hidden){ if(!S.bgRun){ pausedHidden = true; clearTimeout(pollTimer); renderStatus(); } }
   else {
     if(pausedHidden){ pausedHidden = false; pollLoop(); }
+    else if(lastPoll){ updateTable(); renderBest(true); renderBtc(); }
     if(Date.now() >= ewNextAt && !ewBusy) ewCycle();
   }
+  wsSync();
 });
+
+/* ====================== Android aplikacija ====================== */
+let appNotif = null;                                                 // poslednje stanje dozvole koje je javila aplikacija
+window.EWS_APP_CB = (what, val) => {                                  // poziva aplikacija (MainActivity)
+  if(what === 'notif'){                                              // uključi samo kad je dozvola upravo data, inače poštuj izbor u skeneru
+    if(val === 'granted' && appNotif !== null && appNotif !== 'granted' && !S.al.notif){ S.al.notif = true; saveS(); }
+    appNotif = val; notifState();
+  }
+  else if(what === 'bg'){ S.bgRun = !!val; saveS(); renderSettings(); wsSync(); }
+  else if(what === 'tick'){ if(pollDue && !pausedHidden && Date.now() > pollDue + 4000) pollLoop(); }   // telefon u pozadini uspori tajmere stranice
+};
+function appSync(){
+  if(!APP) return;
+  try{ APP.setBackground(!!S.bgRun); }catch(e){}
+  try{ APP.keepScreenOn(!!S.keepScreen); }catch(e){}
+}
+function bindApk(){
+  const web = $('#apkWeb'), box = $('#apkApp'); if(!web || !box) return;
+  if(!APP){ web.hidden = false; box.hidden = true; return; }
+  web.hidden = true; box.hidden = false;
+  const inf = appInfo();
+  box.textContent = `Koristiš Android aplikaciju${inf.v ? ' ' + inf.v : ''}. Skener u njoj se ažurira sam.`;
+  fetch('apk.json', {cache: 'no-store'}).then(r => r.ok ? r.json() : null).then(j => {
+    if(j && +j.code > (+inf.code || 0)) box.innerHTML = `${esc(box.textContent)} <a class="btn" href="${esc(new URL(j.url || 'ew-skener.apk', location.href).href)}">Preuzmi novu aplikaciju ${esc(j.v || '')}</a>`;
+  }).catch(() => {});
+}
 
 /* ====================== prenos podešavanja u drugi browser (npr. IronFox) ====================== */
 const IRONFOX_PKG = 'org.ironfoxoss.ironfox';
@@ -1218,7 +1408,7 @@ function copyText(txt, ta){                                         // clipboard
 }
 function bindXfer(){
   const msg = t => { $('#xferMsg').textContent = t; };
-  $('#xferIron').hidden = !(IS_ANDROID && !IS_GECKO);
+  $('#xferIron').hidden = !(IS_ANDROID && !IS_GECKO && !APP);
   $('#xferCopy').onclick = () => copyText(exportCode(), $('#xferIn')).then(ok => msg(ok ? 'Kod je kopiran. U drugom browseru ga nalepi u traku na vrhu skenera ili ovde u Podešavanjima.' : 'Kopiranje nije uspelo: kod je u polju ispod, označi ga i kopiraj ručno.'));
   $('#xferIron').onclick = () => copyText(exportCode(), $('#xferIn')).then(ok => {
     if(!ok){ msg('Kopiranje nije uspelo: kod je u polju ispod, kopiraj ga ručno pa dodirni dugme ponovo.'); return; }
@@ -1248,10 +1438,10 @@ function initSafe(){
 function init(){
   window.EWS_STARTED = true;
   initSafe();
-  renderSettings(); renderAlertsUI(); renderAlog(); bindAlertsUI(); bindSettings(); bindTable(); buildHead(); bindXfer();
-  initSW();
+  renderSettings(); renderAlertsUI(); renderAlog(); bindAlertsUI(); bindSettings(); bindTable(); buildHead(); bindXfer(); bindApk();
+  initSW(); appSync();
   $('#refreshBtn').onclick = () => { if(SAFE) return; if(cooling()){ showErr(new FatalErr(coolMsg())); return; } if(!ewBusy) ewCycle(true); };
-  setInterval(() => { if((!document.hidden || S.bgRun) && !cooling()){ if(refsAt && Date.now() - refsAt > REF_TTL) refsAll().catch(showErr); if(instAt && Date.now() - instAt > 6*3600e3) loadInstruments().catch(() => {}); } }, 10*60e3);
+  setInterval(() => { if((!document.hidden || S.bgRun) && !cooling()){ if(!refsRun && seedDone && (!refsAt || srvNow() - refsAt > REF_TTL)) refsAll().catch(showErr); if(instAt && Date.now() - instAt > 6*3600e3) loadInstruments().catch(() => {}); } }, 10*60e3);
   setInterval(renderStatus, 5000);
   start();
 }
@@ -1268,9 +1458,9 @@ async function start(){
     await pollTickers();
     clearErr();
     const fresh = loadRefsCache();
-    for(const c of COINS.values()){ computeChanges(c, Date.now()); rankCoin(c); }
-    renderTable(); renderStatus();
-    pollTimer = setTimeout(pollLoop, S.pollSec*1000);
+    for(const c of COINS.values()){ computeChanges(c); rankCoin(c); }
+    renderTable(); renderStatus(); wsSync();
+    pollAt(S.pollSec*1000);
     if(SAFE){ moverArm(); return; }                                  // bezbedni režim: samo cene
     ewCycle(true);
     seedAll().catch(showErr);

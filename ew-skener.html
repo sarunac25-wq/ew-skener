@@ -122,6 +122,8 @@ textarea{display:block;width:100%;margin-top:8px;background:var(--surface);color
 .reasons{margin-top:6px;font-size:12px;color:var(--warn)}
 .chgrow{display:flex;gap:4px;flex-wrap:wrap;margin-top:7px;font-size:12px;font-variant-numeric:tabular-nums}
 .chgrow span{border-radius:5px;padding:1px 6px;background:var(--surface2)}
+.chgrow .up0,.chgrow .up1,.chgrow .up2{color:var(--up)}.chgrow .dn0,.chgrow .dn1,.chgrow .dn2{color:var(--down)}
+.chgrow .up1{background:var(--up1)}.chgrow .dn1{background:var(--dn1)}.chgrow .up2{background:var(--up2);font-weight:800}.chgrow .dn2{background:var(--dn2);font-weight:800}
 .links{display:flex;gap:14px;margin-top:8px;font-size:13px;font-weight:600;flex-wrap:wrap}
 details.bd{margin-top:8px}
 details.bd summary{cursor:pointer;font-weight:700;font-size:13px;color:var(--accent)}
@@ -153,6 +155,7 @@ td.up0{color:var(--up)}td.dn0{color:var(--down)}
 td.up1{color:var(--up);background:var(--up1)}td.dn1{color:var(--down);background:var(--dn1)}
 td.up2{color:var(--up);background:var(--up2);font-weight:800}td.dn2{color:var(--down);background:var(--dn2);font-weight:800}
 td.hotf{color:var(--warn);font-weight:800}
+td[data-ws="1"]::before{content:'●';color:var(--up);font-size:7px;margin-right:4px;vertical-align:2px}
 @keyframes fu{from{background:var(--up2)}to{background:transparent}}
 @keyframes fd{from{background:var(--dn2)}to{background:transparent}}
 td.fu1{animation:fu .9s ease-out}td.fu2{animation:fu .9s ease-out}
@@ -245,7 +248,7 @@ label.chk input{margin-top:3px;flex:none}
     <div class="chips" id="filters" role="group" aria-label="Filter"></div>
     <div class="tablewrap" id="twrap"><table><thead><tr id="thead"></tr></thead><tbody id="tbody"></tbody></table></div>
     <button class="more" id="more" hidden>Prikaži još</button>
-    <p class="small muted" style="margin:8px 0 0">Promene su klizne (poslednjih 5 min, 15 min…). Polje je obojeno kad promena pređe pola praga, a jače kad pređe prag (prag je ispod naziva kolone). Pravi OI = promena OI − promena cene za 4h. Dodir na signal otvara detalje.</p>
+    <p class="small muted" style="margin:8px 0 0">Promene su klizne: cena sada prema ceni od tačno pre 5 min, 15 min, 1h, 2h i 4h, po Bybit vremenu (istorija na 2–30 s). 1D je kao na Bybitu (24h), a 1W, 1M i 1Y su prema ceni od tačno pre 7, 30 i 365 dana. <span class="pos">●</span> ispred cene znači cenu uživo preko WebSocket-a (coinovi na ekranu); ostale cene se osvežavaju preko REST-a. Polje je obojeno kad promena pređe pola praga, a jače kad pređe prag (prag je ispod naziva kolone). Pravi OI = promena OI − promena cene za 4h. Dodir na signal otvara detalje.</p>
   </section>
 
   <section class="card" id="alerts">
@@ -293,8 +296,8 @@ label.chk input{margin-top:3px;flex:none}
         <div class="row"><input type="text" id="wa-phone" placeholder="+381…" style="flex:1"><input type="text" id="wa-key" placeholder="apikey" style="flex:1"></div>
       </div>
       <label class="fld" style="margin-top:8px">Na Telegram, ntfy i WhatsApp šalji
-        <select id="al-remoteMin"><option value="1">sve alerte</option><option value="2">setupe, poništenja, BTC, vesti i pregled</option><option value="3">samo okidače</option></select></label>
-      <p class="small muted">Skener šalje alerte samo dok je otvoren negde: na telefonu ili, bolje, na računaru kod kuće (Podešavanja → „Radi i kad je kartica u pozadini“). Token i brojevi ostaju samo u ovom browseru.</p>
+        <select id="al-remoteMin"><option value="1">sve alerte</option><option value="2">jaka pomeranja (2× prag), BTC, vesti i pregled</option></select></label>
+      <p class="small muted">Alerti za setupe su isključeni: setupe vidiš u „Najbolje sada“ i u tabeli. Skener šalje alerte samo dok radi negde: u Android aplikaciji (Podešavanja → „Radi u pozadini“), u otvorenom browseru ili na računaru kod kuće (Podešavanja → „Radi i kad je kartica u pozadini“). Token i brojevi ostaju samo na ovom uređaju.</p>
     </details>
   </section>
 
@@ -305,17 +308,25 @@ label.chk input{margin-top:3px;flex:none}
       <div class="chips" id="ewTfs" role="group" aria-label="Timeframe setupa"></div>
       <p class="small muted" id="ewTfInfo"></p>
       <div class="settings" id="settings"></div>
+      <p class="small muted" id="liveInfo" aria-live="off"></p>
       <div class="row" style="margin-top:10px"><button id="resetSettings">Vrati podrazumevano</button></div>
       <h3>Prenos u drugi browser (npr. IronFox)</h3>
       <p class="small muted">Kod nosi sva podešavanja skenera, i Telegram token, ntfy temu i WhatsApp ključ. Nalepi ga samo u svoj skener i ne šalji ga nikome.</p>
       <div class="row"><button id="xferCopy">Kopiraj kod</button><button id="xferIron" hidden>Kopiraj kod i otvori u IronFox-u</button></div>
       <textarea id="xferIn" rows="3" placeholder="Ovde nalepi kod iz drugog browsera (počinje sa EWS1.)" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
       <div class="row"><button id="xferImport">Uvezi kod</button><span class="small" id="xferMsg" aria-live="polite"></span></div>
+      <h3>Android aplikacija (APK)</h3>
+      <div id="apkWeb">
+        <p class="small muted">Skener kao aplikacija na telefonu: radi u pozadini i kad je ekran ugašen i šalje prava Android obaveštenja. Posle instalacije prenesi podešavanja kodom iznad.</p>
+        <div class="row"><a class="btn" id="apkDl" href="ew-skener.apk" download="ew-skener.apk">Preuzmi EW Skener APK</a></div>
+        <p class="small muted">Android će tražiti da dozvoliš instalaciju iz browsera („nepoznate aplikacije“). Play Protect može da upozori jer aplikacija nije sa Play prodavnice: izaberi „Ipak instaliraj“.</p>
+      </div>
+      <p class="small muted" id="apkApp" hidden></p>
     </details>
   </section>
 </main>
 <noscript><div class="wrap"><div class="err">Skener traži JavaScript. Uključi ga u browseru za ovu stranicu.</div></div></noscript>
-<script src="js/engine.js?v=10"></script>
-<script src="js/app.js?v=10"></script>
+<script src="js/engine.js?v=11"></script>
+<script src="js/app.js?v=11"></script>
 </body>
 </html>

@@ -103,7 +103,7 @@ textarea{width:100%;min-height:120px;font:12px/1.4 ui-monospace,Menlo,Consolas,m
 <script>
 (function(){
   'use strict';
-  var VER = 'v10';
+  var VER = 'v11';
   var UA = navigator.userAgent, FX = UA.match(/Firefox\/(\d+)/), GECKO = !!FX, ANDROID = /Android/i.test(UA);
   var TZ = (function(){ try{ var z = Intl.DateTimeFormat().resolvedOptions().timeZone; return !z || /^(Etc\/)?(UTC|GMT|UCT|Universal|Zulu)$/i.test(z) ? 'Europe/Belgrade' : z; }catch(e){ return undefined; } })();
   var R = {};                                      // rezultati za izveštaj
@@ -123,12 +123,14 @@ textarea{width:100%;min-height:120px;font:12px/1.4 ui-monospace,Menlo,Consolas,m
     var ua = navigator.userAgent, m = ua.match(/Chrome\/(\d+)/), a = ua.match(/Android (\d+(\.\d+)?)/);
     var mem = navigator.deviceMemory, pm = performance && performance.memory;
     var ls = 'radi'; try{ localStorage.setItem('ews6.__t', '1'); localStorage.removeItem('ews6.__t'); }catch(e){ ls = 'NE radi (' + e.name + ')'; }
-    R.dev = {android: a ? a[1] : '-', chromium: m ? +m[1] : null, gecko: FX ? +FX[1] : null, brave: !!navigator.brave, mem: mem || null, cores: navigator.hardwareConcurrency || null,
+    var apk = null; try{ apk = window.EWSAndroid ? JSON.parse(window.EWSAndroid.info()) : null; }catch(e){}
+    R.dev = {apk: apk ? (apk.v || '?') : null, android: a ? a[1] : '-', chromium: m ? +m[1] : null, gecko: FX ? +FX[1] : null, brave: !!navigator.brave, mem: mem || null, cores: navigator.hardwareConcurrency || null,
              screen: screen.width + '×' + screen.height + ' @' + (window.devicePixelRatio || 1), online: navigator.onLine, ls: ls,
              heapLimitMB: pm && pm.jsHeapSizeLimit ? Math.round(pm.jsHeapSizeLimit/1048576) : null,
              notif: typeof Notification === 'undefined' ? 'nema' : ({granted: 'dozvoljene', denied: 'odbijene', 'default': 'nisu tražene'})[Notification.permission] || Notification.permission};
     var d = R.dev;
     dl($('#dev'), [
+      ['Aplikacija', d.apk ? 'EW Skener za Android ' + d.apk : 'ne (skener radi u browseru)'],
       ['Browser', d.gecko ? 'Firefox/IronFox (Gecko ' + d.gecko + ')' : (d.brave ? 'Brave' : 'Chromium/drugi') + (d.chromium ? ' (Chromium ' + d.chromium + ')' : ''), (d.chromium && d.chromium < 100) || (d.gecko && d.gecko < 115) ? 'bad' : ''],
       ['Android', d.android],
       ['Memorija telefona', d.mem ? (d.mem >= 8 ? '8 GB ili više' : d.mem + ' GB') : 'nepoznato', d.mem && d.mem <= 3 ? 'warn' : ''],
@@ -152,7 +154,7 @@ textarea{width:100%;min-height:120px;font:12px/1.4 ui-monospace,Menlo,Consolas,m
     var keys = lsKeys(), bytes = 0;
     keys.forEach(function(k){ var v = lsGet(k) || ''; bytes += (k.length + v.length)*2; });
     R.app = {boot: boot, safe: safe, coolUntil: cool > Date.now() ? cool : 0, coolWhy: cool > Date.now() ? why : '', keys: keys.length, kb: Math.round(bytes/1024),
-             ewTfs: S.ewTfs || null, ewMax: S.ewMax == null ? 0 : S.ewMax, ewAll: !!S.ewAll, pollSec: S.pollSec || 'podrazumevano', bgRun: S.bgRun};
+             ewTfs: S.ewTfs || null, ewMax: S.ewMax == null ? 0 : S.ewMax, ewAll: !!S.ewAll, pollSec: S.pollSec || 'podrazumevano', bgRun: S.bgRun, live: S.live || 'focus'};
     var a = R.app, bootTxt = 'prvo otvaranje';
     if(boot) bootTxt = boot.ok ? 'poslednje otvaranje prošlo normalno (' + hm(boot.t) + ')' : (boot.n >= 2 ? 'skener se ' + boot.n + ' puta zaredom ugasio pri učitavanju' : 'poslednje otvaranje nije stiglo do kraja učitavanja') + ' (' + hm(boot.t) + ')';
     dl($('#app'), [
@@ -162,14 +164,14 @@ textarea{width:100%;min-height:120px;font:12px/1.4 ui-monospace,Menlo,Consolas,m
       ['Pauza zbog Bybita', a.coolUntil ? 'do ' + hm(a.coolUntil) + (a.coolWhy ? ' · ' + a.coolWhy : '') : 'nema', a.coolUntil ? 'warn' : 'ok'],
       ['Sačuvani podaci', a.keys + ' ' + stavki(a.keys) + ', ' + a.kb + ' KB'],
       ['Setupi na', (a.ewTfs ? a.ewTfs.join(', ') : 'podrazumevano') + ' · coinova: ' + (a.ewAll ? 'svi (i nelikvidni)' : a.ewMax === 0 ? 'svi likvidni' : a.ewMax + ' najprometnijih')],
-      ['Osvežavanje cena', a.pollSec + (a.pollSec !== 'podrazumevano' ? ' s' : '')]
+      ['Osvežavanje cena', a.pollSec + (a.pollSec !== 'podrazumevano' ? ' s' : '') + ' · uživo (WebSocket): ' + ({focus: 'coinovi na ekranu', all: 'svi coinovi', off: 'isključeno'}[a.live] || a.live)]
     ]);
   }
 
   /* ---------- skripte skenera: stižu li i da li ih ovaj browser razume ---------- */
   function scripts(){
     R.js = {};
-    return Promise.all(['js/engine.js?v=10', 'js/app.js?v=10'].map(function(u){
+    return Promise.all(['js/engine.js?v=11', 'js/app.js?v=11'].map(function(u){
       var t0 = performance.now();
       return withTimeout(fetch(u, {cache: 'no-store'}), 20000).then(function(r){
         if(!r.ok) throw new Error('HTTP ' + r.status);
@@ -212,7 +214,21 @@ textarea{width:100%;min-height:120px;font:12px/1.4 ui-monospace,Menlo,Consolas,m
         R.net.usdt = R.net.tickOk ? j2.result.list.filter(function(x){ return /USDT$/.test(x.symbol); }).length : 0;
         if(!R.net.tickOk) R.net.tickTxt = txt.slice(0, 120);
       });
-    }).catch(function(e){ R.net.err = (e && e.message) || String(e); }).then(showNet);
+    }).catch(function(e){ R.net.err = (e && e.message) || String(e); }).then(wsCheck).then(showNet);
+  }
+  /* cene uživo: Bybit WebSocket, prva cena za BTCUSDT */
+  function wsCheck(){
+    R.ws = {};
+    if(typeof WebSocket !== 'function'){ R.ws.err = 'browser nema WebSocket'; return Promise.resolve(); }
+    return new Promise(function(done){
+      var t0 = performance.now(), s = null, fin = false, to = null;
+      function end(err){ if(fin) return; fin = true; clearTimeout(to); if(err) R.ws.err = err; try{ if(s) s.close(); }catch(e){} done(); }
+      try{ s = new WebSocket('wss://stream.bybit.com/v5/public/linear'); }catch(e){ end(String((e && e.message) || e)); return; }
+      to = setTimeout(function(){ end(R.ws.open != null ? 'nema cena 10 s' : 'nema veze 10 s'); }, 10000);
+      s.onopen = function(){ R.ws.open = Math.round(performance.now() - t0); try{ s.send(JSON.stringify({op: 'subscribe', args: ['tickers.BTCUSDT']})); }catch(e){} };
+      s.onmessage = function(e){ var m = null; try{ m = JSON.parse(e.data); }catch(x){} if(m && m.topic === 'tickers.BTCUSDT' && m.data){ R.ws.ok = true; R.ws.ms = Math.round(performance.now() - t0); end(); } };
+      s.onerror = function(){ end('veza odbijena'); };
+    });
   }
   function showNet(){
     var n = R.net, rows = [];
@@ -224,8 +240,9 @@ textarea{width:100%;min-height:120px;font:12px/1.4 ui-monospace,Menlo,Consolas,m
       if(n.timeHttp === 403) rows.push(['Šta to znači', 'Bybit odbija ovu IP adresu: zemlja ili privremena blokada zbog previše zahteva (traje oko 10 minuta).']);
       if(n.tickHttp != null) rows.push(['Cene svih coinova', n.tickOk ? n.usdt + ' USDT.P · ' + n.tickKb + ' KB za ' + (n.tickMs/1000).toFixed(1) + ' s' : 'HTTP ' + n.tickHttp + (n.tickTxt ? ' · ' + n.tickTxt : ''), n.tickOk ? (n.tickMs > 8000 ? 'warn' : 'ok') : 'bad']);
       else if(n.err) rows.push(['Cene svih coinova', n.err, 'bad']);
-      if(n.clockSkew != null && Math.abs(n.clockSkew) > 30) rows.push(['Sat telefona', 'razlikuje se od Bybita ' + n.clockSkew + ' s', 'warn']);
+      if(n.clockSkew != null && Math.abs(n.clockSkew) > 30) rows.push(['Sat telefona', 'razlikuje se od Bybita ' + n.clockSkew + ' s (skener to sam ispravlja)', 'warn']);
     }
+    if(R.ws) rows.push(['Cene uživo (WebSocket)', R.ws.ok ? 'radi (prva cena za ' + R.ws.ms + ' ms)' : (R.ws.err || 'proveravam…'), R.ws.ok ? 'ok' : 'warn']);
     var js = R.js || {}, jsTxt = Object.keys(js).map(function(u){ var x = js[u]; return u.replace(/\?.*/, '') + ': ' + (x.err ? 'GREŠKA ' + x.err : (x.parse === 'ok' ? 'ok' : 'browser ne razume kod (' + x.parse + ')') + ', ' + x.kb + ' KB za ' + (x.ms/1000).toFixed(1) + ' s'); }).join(' · ');
     if(jsTxt) rows.push(['Skripte skenera', jsTxt, Object.keys(js).some(function(u){ return js[u].err || js[u].parse !== 'ok'; }) ? 'bad' : 'ok']);
     if(R.bench != null) rows.push(['Brzina računanja', R.bench + ' ms (manje je bolje)', R.bench > SLOW ? 'warn' : 'ok']);
@@ -249,6 +266,7 @@ textarea{width:100%;min-height:120px;font:12px/1.4 ui-monospace,Menlo,Consolas,m
     if(R.bench > SLOW) warn.push(GECKO
       ? 'Browser sporo računa (' + R.bench + ' ms). IronFox po defaultu gasi JIT: skener radi i bez njega, samo sporije računa. Uključuje se u IronFox podešavanjima → Security → Enable JavaScript Just-in-time Compilation (JIT), uz nešto slabiju zaštitu browsera.'
       : 'Telefon je spor (' + R.bench + ' ms): prvo traženje setupa može trajati i par minuta.');
+    if(R.ws && R.ws.err && !(n.err && n.timeHttp == null)) warn.push('WebSocket ne radi na ovoj mreži (' + R.ws.err + '): cene se osvežavaju preko REST-a na nekoliko sekundi umesto uživo. Probaj drugu mrežu ili isključi VPN.');
     if(n.tickMs > 8000) warn.push('Internet je spor: cene svih coinova stižu za ' + (n.tickMs/1000).toFixed(0) + ' s.');
     var el = $('#verdict');
     el.className = 'verdict ' + (bad.length ? 'bad' : warn.length ? 'warn' : 'ok');
@@ -260,14 +278,14 @@ textarea{width:100%;min-height:120px;font:12px/1.4 ui-monospace,Menlo,Consolas,m
 
   /* ---------- izveštaj (bez tajni) ---------- */
   function report(){
-    var safeR = {ver: VER, at: new Date().toISOString(), ua: navigator.userAgent, dev: R.dev, app: R.app, net: R.net, js: R.js, bench: R.bench, verdict: R.verdict};
+    var safeR = {ver: VER, at: new Date().toISOString(), ua: navigator.userAgent, dev: R.dev, app: R.app, net: R.net, ws: R.ws, js: R.js, bench: R.bench, verdict: R.verdict};
     $('#report').value = JSON.stringify(safeR, null, 1);
   }
 
   /* ---------- popravke ---------- */
   function msg(t){ $('#fixMsg').textContent = t; }
   $('#clearCache').onclick = function(){
-    ['refs', 'coolUntil', 'coolWhy', 'boot', 'safeMode'].forEach(function(k){ try{ localStorage.removeItem('ews6.' + k); }catch(e){} });
+    ['refs', 'refs2', 'coolUntil', 'coolWhy', 'boot', 'safeMode'].forEach(function(k){ try{ localStorage.removeItem('ews6.' + k); }catch(e){} });
     msg('Obrisano: keš 1W/1M/1Y, pauza, brojač pokretanja i bezbedni režim. Podešavanja i alerti su ostali.');
     app(); verdict(); report();
   };

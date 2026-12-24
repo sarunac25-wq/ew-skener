@@ -10,7 +10,7 @@ function fp(x){
   const a = Math.abs(x);
   return x.toFixed(a >= 1000 ? 2 : a >= 100 ? 3 : a >= 1 ? 4 : a >= 0.01 ? 5 : a >= 0.0001 ? 7 : 9);
 }
-const fpc = (x, d = 1) => x == null || !isFinite(x) ? '–' : (x > 0 ? '+' : '') + x.toFixed(d) + '%';
+const fpc = (x, d = 1) => { if(x == null || !isFinite(x)) return '–'; const v = +x.toFixed(d); return (v > 0 ? '+' : '') + v.toFixed(d) + '%'; };   // bez „+0.00%“ i „-0.00%“
 const fm = x => x == null || !isFinite(x) ? '–' : x >= 1e9 ? (x/1e9).toFixed(2) + 'B' : x >= 1e6 ? (x/1e6).toFixed(1) + 'M' : (x/1e3).toFixed(0) + 'K';
 const maxIn = (a, i0, i1) => { let m = -Infinity; for(let i = Math.max(0,i0); i <= i1 && i < a.length; i++) if(a[i] != null && a[i] > m) m = a[i]; return m === -Infinity ? null : m; };
 const minIn = (a, i0, i1) => { let m = Infinity; for(let i = Math.max(0,i0); i <= i1 && i < a.length; i++) if(a[i] != null && a[i] < m) m = a[i]; return m === Infinity ? null : m; };
