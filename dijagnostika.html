@@ -103,7 +103,7 @@ textarea{width:100%;min-height:120px;font:12px/1.4 ui-monospace,Menlo,Consolas,m
 <script>
 (function(){
   'use strict';
-  var VER = 'v12';
+  var VER = 'v13';
   var UA = navigator.userAgent, FX = UA.match(/Firefox\/(\d+)/), GECKO = !!FX, ANDROID = /Android/i.test(UA);
   var TZ = (function(){ try{ var z = Intl.DateTimeFormat().resolvedOptions().timeZone; return !z || /^(Etc\/)?(UTC|GMT|UCT|Universal|Zulu)$/i.test(z) ? 'Europe/Belgrade' : z; }catch(e){ return undefined; } })();
   var R = {};                                      // rezultati za izveštaj
@@ -171,7 +171,7 @@ textarea{width:100%;min-height:120px;font:12px/1.4 ui-monospace,Menlo,Consolas,m
   /* ---------- skripte skenera: stižu li i da li ih ovaj browser razume ---------- */
   function scripts(){
     R.js = {};
-    return Promise.all(['js/engine.js?v=12', 'js/app.js?v=12'].map(function(u){
+    return Promise.all(['js/engine.js?v=13', 'js/app.js?v=13'].map(function(u){
       var t0 = performance.now();
       return withTimeout(fetch(u, {cache: 'no-store'}), 20000).then(function(r){
         if(!r.ok) throw new Error('HTTP ' + r.status);

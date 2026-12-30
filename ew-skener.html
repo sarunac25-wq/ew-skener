@@ -63,6 +63,7 @@ select,input[type=number],input[type=text],input[type=search]{background:var(--s
 header{position:sticky;top:0;z-index:20;background:var(--surface);border-bottom:1px solid var(--border);padding-top:env(safe-area-inset-top,0px)}
 .hrow{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding-block:8px}
 h1{font-size:16px;margin:0;font-weight:700;letter-spacing:-.01em}
+h1 .ver{font-size:11px;font-weight:500;color:var(--muted);letter-spacing:0;margin-left:2px;white-space:nowrap}
 .live{display:flex;gap:6px;align-items:center;color:var(--muted);font-size:12px;flex:1 1 200px;min-width:0}
 .live i{width:8px;height:8px;border-radius:50%;background:var(--muted);flex:none}
 .live.ok i{background:var(--up);box-shadow:0 0 0 3px var(--upbg)}
@@ -215,7 +216,7 @@ label.chk input{margin-top:3px;flex:none}
 <body>
 <header>
   <div class="wrap hrow">
-    <h1>EW Skener</h1>
+    <h1>EW Skener <small class="ver" id="verTag"></small></h1>
     <div class="live" id="live"><i></i><span id="liveTxt">Pokrećem…</span></div>
     <div class="hbtn">
       <button id="refreshBtn" title="Odmah ponovo traži setupe">Osveži setupe</button>
@@ -230,6 +231,7 @@ label.chk input{margin-top:3px;flex:none}
   <div class="err" id="err" role="alert"></div>
   <div class="note" id="bootHelp" hidden>Skener se ne pokreće. <a class="btn" href="ew-skener.html?safe=1">Bezbedni režim</a> <a class="btn" href="dijagnostika.html">Dijagnostika</a> <a class="btn" href="ew-skener.html">Probaj ponovo</a></div>
   <div class="note" id="importBar" hidden><span>Prvi put u ovom browseru. Ako skener već koristiš u drugom browseru (npr. Brave), tamo otvori Podešavanja → Prenos u drugi browser → Kopiraj kod, pa ga nalepi ovde.</span><textarea id="importIn" rows="2" placeholder="Nalepi kod (počinje sa EWS1.)" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea><button id="importGo">Uvezi</button><button id="importNo">Ne treba</button><span class="small" id="importMsg" aria-live="polite"></span></div>
+  <div class="note" id="updBar" hidden><span id="updTxt"></span> <button id="updGo">Učitaj sada</button></div>
   <div class="note" id="safeBar" hidden><span id="safeTxt">Bezbedni režim: radi samo tabela cena i alerti za pomeranja.</span> <button id="safeExit">Pokreni pun skener</button> <a class="btn" href="dijagnostika.html">Dijagnostika</a></div>
 
   <section class="card" id="btcSec">
@@ -326,7 +328,7 @@ label.chk input{margin-top:3px;flex:none}
   </section>
 </main>
 <noscript><div class="wrap"><div class="err">Skener traži JavaScript. Uključi ga u browseru za ovu stranicu.</div></div></noscript>
-<script src="js/engine.js?v=12"></script>
-<script src="js/app.js?v=12"></script>
+<script src="js/engine.js?v=13"></script>
+<script src="js/app.js?v=13"></script>
 </body>
 </html>

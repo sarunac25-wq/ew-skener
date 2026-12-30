@@ -92,7 +92,7 @@ Alerti se šalju samo dok je skener otvoren negde: na računaru (Podešavanja �
 - rad u pozadini i kad je ekran ugašen: stalno obaveštenje „EW Skener radi u pozadini“, sa dugmetom „Zaustavi“. Aplikacija traži i izuzeće od štednje baterije, inače ga telefon uspava;
 - opciju da ekran ostane upaljen.
 
-Skener u aplikaciji se ažurira sam, jer aplikacija učitava ovu istu stranicu: prelazak na Binance ne traži novu aplikaciju. Novu aplikaciju treba preuzeti samo kad skener to javi. Ako instalacija nove verzije javi da se paket ne slaže, prenesi podešavanja kodom, deinstaliraj staru i instaliraj novu.
+Skener u aplikaciji se ažurira sam, jer aplikacija učitava ovu istu stranicu: prelazak na Binance ne traži novu aplikaciju. Od v13 skener na 10 minuta proverava da li je objavljena nova verzija i učitava je sam čim nije na ekranu (u aplikaciji i u browseru); dok je na ekranu, nudi dugme „Učitaj sada“. Verzija piše pored naslova, npr. „Binance · v13“. Novu aplikaciju treba preuzeti samo kad skener to javi. Ako instalacija nove verzije javi da se paket ne slaže, prenesi podešavanja kodom, deinstaliraj staru i instaliraj novu.
 
 Izvorni kod je u `android/`, a pravi se sa `android/build.sh`, bez Gradle-a. Ključ za potpis nije u ovom repou.
 

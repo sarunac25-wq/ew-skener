@@ -13,6 +13,7 @@ const LS = {
   set(k, v){ try{ localStorage.setItem('ews6.'+k, JSON.stringify(v)); }catch(e){} }
 };
 const SAFE = !!window.EWS_SAFE;                                     // bezbedni režim: samo cene (vidi čuvar u ew-skener.html)
+const APP_VER = (() => { try{ const m = String((document.currentScript && document.currentScript.src) || '').match(/[?&]v=(\d+)/); return m ? +m[1] : 0; }catch(e){ return 0; } })();   // verzija skenera (?v= u ew-skener.html)
 const UA = navigator.userAgent, IS_ANDROID = /Android/i.test(UA), IS_MOBILE = /Android|iPhone|iPad|Mobile/i.test(UA);
 const IS_GECKO = /Firefox\/\d+/.test(UA);                             // Firefox, IronFox
 const APP = (() => { try{ const a = window.EWSAndroid; return a && typeof a.info === 'function' ? a : null; }catch(e){ return null; } })();   // Android aplikacija (APK)
@@ -1662,6 +1663,45 @@ function bindApk(){
   }).catch(() => {});
 }
 
+/* ====================== nova verzija skenera ====================== */
+/* Aplikacija i kartica drže skener otvoren danima, pa se na 10 min (i kad se skener vrati na ekran) proverava da li je
+   na sajtu novija verzija. Učitava se sama čim skener nije na ekranu; dok je na ekranu, nudi se dugme. */
+let updVer = 0, updAt = 0;
+async function updCheck(){
+  if(!APP_VER || !/^https?:$/.test(location.protocol)) return;
+  updAt = Date.now();
+  let v = 0;
+  try{
+    const r = await fetch('ew-skener.html?nc=' + Date.now(), {cache: 'no-store'});
+    if(!r.ok) return;
+    const m = (await r.text()).match(/js\/app\.js\?v=(\d+)/); v = m ? +m[1] : 0;
+  }catch(e){ return; }
+  if(!(v > APP_VER)) return;
+  updVer = v;
+  const bar = $('#updBar');
+  if(bar){ bar.hidden = false; $('#updTxt').textContent = `Stigla je nova verzija skenera (v${v}). Učitaće se sama čim skener ne bude na ekranu.`; }
+  if(document.hidden) updApply(false);
+}
+function updApply(force){
+  if(!(updVer > APP_VER)) return;
+  const last = LS.get('upd', null);
+  if(!force && last && last.v === updVer && Date.now() - last.t < 30*60e3) return;   // već pokušano: ne vrti se u krug
+  LS.set('upd', {v: updVer, t: Date.now()});
+  try{ if(window.EWS_OK) window.EWS_OK(); }catch(e){}                // ovo nije pad pri učitavanju
+  const u = new URL(location.href); u.searchParams.set('u', String(updVer));
+  location.replace(u.href);
+}
+function bindUpd(){
+  const tag = $('#verTag'); if(tag && APP_VER) tag.textContent = 'Binance · v' + APP_VER;
+  const go = $('#updGo'); if(go) go.onclick = () => updApply(true);
+  document.addEventListener('visibilitychange', () => {
+    if(document.hidden){ if(updVer > APP_VER) updApply(false); }
+    else if(Date.now() - updAt > 60e3) updCheck();
+  });
+  setTimeout(updCheck, 90e3);
+  setInterval(updCheck, 10*60e3);
+}
+
 /* ====================== prenos podešavanja u drugi browser (npr. IronFox) ====================== */
 const IRONFOX_PKG = 'org.ironfoxoss.ironfox';
 function exportCode(){
@@ -1718,7 +1758,7 @@ function initSafe(){
 function init(){
   window.EWS_STARTED = true;
   initSafe();
-  renderSettings(); renderAlertsUI(); renderAlog(); bindAlertsUI(); bindSettings(); bindTable(); buildHead(); bindXfer(); bindApk();
+  renderSettings(); renderAlertsUI(); renderAlog(); bindAlertsUI(); bindSettings(); bindTable(); buildHead(); bindXfer(); bindApk(); bindUpd();
   initSW(); appSync();
   $('#refreshBtn').onclick = () => { if(SAFE) return; if(cooling()){ showErr(new FatalErr(coolMsg())); return; } if(!ewBusy) ewCycle(true); };
   setInterval(() => { if((!document.hidden || S.bgRun) && !cooling()){ if(!refsRun && seedDone && (!refsAt || srvNow() - refsAt > REF_TTL)) refsAll().catch(showErr); if(instAt && Date.now() - instAt > 6*3600e3) loadInstruments().catch(() => {}); } }, 10*60e3);
