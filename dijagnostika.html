@@ -55,7 +55,7 @@ textarea{width:100%;min-height:120px;font:12px/1.4 ui-monospace,Menlo,Consolas,m
   <div class="verdict warn" id="verdict">Proveravam…</div>
 
   <section class="card">
-    <h2>Veza sa Bybitom</h2>
+    <h2>Veza sa Binance-om</h2>
     <dl id="net"><dt>Status</dt><dd>čekam…</dd></dl>
     <div class="row"><button id="netBtn">Proveri ponovo</button></div>
   </section>
@@ -103,7 +103,7 @@ textarea{width:100%;min-height:120px;font:12px/1.4 ui-monospace,Menlo,Consolas,m
 <script>
 (function(){
   'use strict';
-  var VER = 'v11';
+  var VER = 'v12';
   var UA = navigator.userAgent, FX = UA.match(/Firefox\/(\d+)/), GECKO = !!FX, ANDROID = /Android/i.test(UA);
   var TZ = (function(){ try{ var z = Intl.DateTimeFormat().resolvedOptions().timeZone; return !z || /^(Etc\/)?(UTC|GMT|UCT|Universal|Zulu)$/i.test(z) ? 'Europe/Belgrade' : z; }catch(e){ return undefined; } })();
   var R = {};                                      // rezultati za izveštaj
@@ -161,7 +161,7 @@ textarea{width:100%;min-height:120px;font:12px/1.4 ui-monospace,Menlo,Consolas,m
       ['Verzija dijagnostike', VER],
       ['Pokretanje', bootTxt, boot && !boot.ok && boot.n >= 2 ? 'bad' : boot && boot.ok ? 'ok' : ''],
       ['Bezbedni režim', safe ? 'UKLJUČEN (samo cene)' : 'isključen', safe ? 'warn' : ''],
-      ['Pauza zbog Bybita', a.coolUntil ? 'do ' + hm(a.coolUntil) + (a.coolWhy ? ' · ' + a.coolWhy : '') : 'nema', a.coolUntil ? 'warn' : 'ok'],
+      ['Pauza zbog Binance-a', a.coolUntil ? 'do ' + hm(a.coolUntil) + (a.coolWhy ? ' · ' + a.coolWhy : '') : 'nema', a.coolUntil ? 'warn' : 'ok'],
       ['Sačuvani podaci', a.keys + ' ' + stavki(a.keys) + ', ' + a.kb + ' KB'],
       ['Setupi na', (a.ewTfs ? a.ewTfs.join(', ') : 'podrazumevano') + ' · coinova: ' + (a.ewAll ? 'svi (i nelikvidni)' : a.ewMax === 0 ? 'svi likvidni' : a.ewMax + ' najprometnijih')],
       ['Osvežavanje cena', a.pollSec + (a.pollSec !== 'podrazumevano' ? ' s' : '') + ' · uživo (WebSocket): ' + ({focus: 'coinovi na ekranu', all: 'svi coinovi', off: 'isključeno'}[a.live] || a.live)]
@@ -171,7 +171,7 @@ textarea{width:100%;min-height:120px;font:12px/1.4 ui-monospace,Menlo,Consolas,m
   /* ---------- skripte skenera: stižu li i da li ih ovaj browser razume ---------- */
   function scripts(){
     R.js = {};
-    return Promise.all(['js/engine.js?v=11', 'js/app.js?v=11'].map(function(u){
+    return Promise.all(['js/engine.js?v=12', 'js/app.js?v=12'].map(function(u){
       var t0 = performance.now();
       return withTimeout(fetch(u, {cache: 'no-store'}), 20000).then(function(r){
         if(!r.ok) throw new Error('HTTP ' + r.status);
@@ -191,58 +191,74 @@ textarea{width:100%;min-height:120px;font:12px/1.4 ui-monospace,Menlo,Consolas,m
     R.bench = Math.round(performance.now() - t0); window.__bench = e;
   }
 
-  /* ---------- Bybit ---------- */
-  function bybit(){
-    dl($('#net'), [['Status', 'proveravam…']]);
-    R.net = {};
-    var t0 = performance.now();
-    return withTimeout(fetch('https://api.bybit.com/v5/market/time', {cache: 'no-store'}), 15000).then(function(r){
-      R.net.timeHttp = r.status; R.net.timeMs = Math.round(performance.now() - t0);
-      return r.text();
-    }).then(function(txt){
-      var j = null; try{ j = JSON.parse(txt); }catch(e){}
-      R.net.timeOk = !!(j && j.retCode === 0);
-      if(!R.net.timeOk) R.net.timeTxt = txt.slice(0, 120);
-      if(j && j.result && j.result.timeSecond) R.net.clockSkew = Math.round(Date.now()/1000 - (+j.result.timeSecond));
-      var t1 = performance.now();
-      return withTimeout(fetch('https://api.bybit.com/v5/market/tickers?category=linear', {cache: 'no-store'}), 25000).then(function(r){
-        R.net.tickHttp = r.status; return r.text();
-      }).then(function(txt){
-        R.net.tickMs = Math.round(performance.now() - t1); R.net.tickKb = Math.round(txt.length/1024);
-        var j2 = null; try{ j2 = JSON.parse(txt); }catch(e){}
-        R.net.tickOk = !!(j2 && j2.retCode === 0);
-        R.net.usdt = R.net.tickOk ? j2.result.list.filter(function(x){ return /USDT$/.test(x.symbol); }).length : 0;
-        if(!R.net.tickOk) R.net.tickTxt = txt.slice(0, 120);
-      });
-    }).catch(function(e){ R.net.err = (e && e.message) || String(e); }).then(wsCheck).then(showNet);
+  /* ---------- Binance ---------- */
+  function apiBase(){ var S = lsJson('ews6.settings', {}) || {}; return S.apiBase ? String(S.apiBase).replace(/\/$/, '') : 'https://fapi.binance.com'; }
+  function getJson(u, ms){
+    return withTimeout(fetch(u, {cache: 'no-store'}), ms).then(function(r){
+      return r.text().then(function(txt){ var j = null; try{ j = JSON.parse(txt); }catch(e){} return {http: r.status, j: j, txt: txt}; });
+    });
   }
-  /* cene uživo: Bybit WebSocket, prva cena za BTCUSDT */
+  /* fetch je pao: da li server uopšte odgovara (no-cors vidi i odgovor bez CORS zaglavlja, npr. 451 blokadu lokacije) */
+  function probe(u){
+    return withTimeout(fetch(u, {mode: 'no-cors', cache: 'no-store'}), 10000).then(function(){ return true; }, function(){ return false; });
+  }
+  function binance(){
+    dl($('#net'), [['Status', 'proveravam…']]);
+    var base = apiBase();
+    R.net = {base: base === 'https://fapi.binance.com' ? 'fapi.binance.com' : 'sopstvena API adresa'};
+    var t0 = performance.now();
+    return getJson(base + '/fapi/v1/time', 15000).then(function(x){
+      R.net.timeHttp = x.http; R.net.timeMs = Math.round(performance.now() - t0);
+      R.net.timeOk = !!(x.j && x.j.serverTime > 0);
+      if(!R.net.timeOk) R.net.timeTxt = x.txt.slice(0, 160);
+      if(R.net.timeOk) R.net.clockSkew = Math.round((Date.now() - x.j.serverTime)/1000);
+      if(!R.net.timeOk) return;
+      var t1 = performance.now();
+      return getJson(base + '/fapi/v2/ticker/price', 25000).then(function(y){
+        R.net.tickHttp = y.http; R.net.tickMs = Math.round(performance.now() - t1); R.net.tickKb = Math.round(y.txt.length/1024);
+        R.net.tickOk = Array.isArray(y.j);
+        R.net.usdt = R.net.tickOk ? y.j.filter(function(o){ return /USDT$/.test(o.symbol); }).length : 0;
+        if(!R.net.tickOk) R.net.tickTxt = y.txt.slice(0, 160);
+      });
+    }).catch(function(e){
+      R.net.err = (e && e.message) || String(e);
+      return probe(base + '/fapi/v1/time').then(function(seen){ R.net.reach = seen; });
+    }).then(wsCheck).then(showNet);
+  }
+  /* cene uživo: Binance WebSocket (/market/stream), prva cena za BTCUSDT */
   function wsCheck(){
     R.ws = {};
     if(typeof WebSocket !== 'function'){ R.ws.err = 'browser nema WebSocket'; return Promise.resolve(); }
     return new Promise(function(done){
       var t0 = performance.now(), s = null, fin = false, to = null;
       function end(err){ if(fin) return; fin = true; clearTimeout(to); if(err) R.ws.err = err; try{ if(s) s.close(); }catch(e){} done(); }
-      try{ s = new WebSocket('wss://stream.bybit.com/v5/public/linear'); }catch(e){ end(String((e && e.message) || e)); return; }
+      try{ s = new WebSocket('wss://fstream.binance.com/market/stream?streams=btcusdt@miniTicker'); }catch(e){ end(String((e && e.message) || e)); return; }
       to = setTimeout(function(){ end(R.ws.open != null ? 'nema cena 10 s' : 'nema veze 10 s'); }, 10000);
-      s.onopen = function(){ R.ws.open = Math.round(performance.now() - t0); try{ s.send(JSON.stringify({op: 'subscribe', args: ['tickers.BTCUSDT']})); }catch(e){} };
-      s.onmessage = function(e){ var m = null; try{ m = JSON.parse(e.data); }catch(x){} if(m && m.topic === 'tickers.BTCUSDT' && m.data){ R.ws.ok = true; R.ws.ms = Math.round(performance.now() - t0); end(); } };
+      s.onopen = function(){ R.ws.open = Math.round(performance.now() - t0); };
+      s.onmessage = function(e){ var m = null; try{ m = JSON.parse(e.data); }catch(x){} if(m && m.data && m.data.e === '24hrMiniTicker'){ R.ws.ok = true; R.ws.ms = Math.round(performance.now() - t0); R.ws.btc = m.data.c; end(); } };
       s.onerror = function(){ end('veza odbijena'); };
     });
   }
+  var HTTP_TXT = {
+    451: 'Binance ne dozvoljava pristup sa ove lokacije (451): VPN ili mreža u zemlji koju Binance blokira (npr. SAD). Isključi VPN.',
+    403: 'Binance odbija zahteve (403, zaštita od preopterećenja). Obično prođe za nekoliko minuta.',
+    418: 'Binance je blokirao ovu IP adresu (418) zbog previše zahteva. Blokada traje od 2 minuta do nekoliko dana.',
+    429: 'Previše zahteva sa ove IP adrese (429). Sačekaj minut.'
+  };
   function showNet(){
-    var n = R.net, rows = [];
+    var n = R.net, rows = [['API adresa', n.base]];
     if(n.err && n.timeHttp == null){
-      rows.push(['Status', 'Bybit se ne javlja: ' + n.err, 'bad']);
-      rows.push(['Šta to znači', 'Mreža, VPN, Brave Shields ili operater blokira api.bybit.com. Probaj Wi-Fi umesto mobilnih podataka ili obrnuto, i isključi VPN.']);
+      rows.push(['Status', 'Binance se ne javlja: ' + n.err, 'bad']);
+      rows.push(['Šta to znači', n.reach
+        ? 'Binance server odgovara, ali browser ne sme da pročita odgovor. Najčešće je to blokada lokacije (451, npr. VPN sa izlazom u SAD-u) ili zaštita browsera. Isključi VPN. Ako ga ne koristiš, probaj drugi browser; Cloudflare Worker iz README-a pomaže samo kod zaštite browsera (CORS), ne kod blokade lokacije.'
+        : 'Nema veze sa fapi.binance.com: mreža, VPN, Brave Shields ili operater blokira adresu. Probaj Wi-Fi umesto mobilnih podataka ili obrnuto, i isključi VPN.']);
     } else {
-      rows.push(['Bybit server', n.timeHttp === 200 && n.timeOk ? 'radi (' + n.timeMs + ' ms)' : 'HTTP ' + n.timeHttp + (n.timeTxt ? ' · ' + n.timeTxt : ''), n.timeHttp === 200 && n.timeOk ? 'ok' : 'bad']);
-      if(n.timeHttp === 403) rows.push(['Šta to znači', 'Bybit odbija ovu IP adresu: zemlja ili privremena blokada zbog previše zahteva (traje oko 10 minuta).']);
-      if(n.tickHttp != null) rows.push(['Cene svih coinova', n.tickOk ? n.usdt + ' USDT.P · ' + n.tickKb + ' KB za ' + (n.tickMs/1000).toFixed(1) + ' s' : 'HTTP ' + n.tickHttp + (n.tickTxt ? ' · ' + n.tickTxt : ''), n.tickOk ? (n.tickMs > 8000 ? 'warn' : 'ok') : 'bad']);
-      else if(n.err) rows.push(['Cene svih coinova', n.err, 'bad']);
-      if(n.clockSkew != null && Math.abs(n.clockSkew) > 30) rows.push(['Sat telefona', 'razlikuje se od Bybita ' + n.clockSkew + ' s (skener to sam ispravlja)', 'warn']);
+      rows.push(['Binance server', n.timeOk ? 'radi (' + n.timeMs + ' ms)' : 'HTTP ' + n.timeHttp + (n.timeTxt ? ' · ' + n.timeTxt : ''), n.timeOk ? 'ok' : 'bad']);
+      if(HTTP_TXT[n.timeHttp]) rows.push(['Šta to znači', HTTP_TXT[n.timeHttp]]);
+      if(n.tickHttp != null) rows.push(['Cene svih coinova', n.tickOk ? n.usdt + ' USDT ugovora (skener od njih prati samo kripto perpetual) · ' + n.tickKb + ' KB za ' + (n.tickMs/1000).toFixed(1) + ' s' : 'HTTP ' + n.tickHttp + (n.tickTxt ? ' · ' + n.tickTxt : ''), n.tickOk ? (n.tickMs > 8000 ? 'warn' : 'ok') : 'bad']);
+      if(n.clockSkew != null && Math.abs(n.clockSkew) > 2) rows.push(['Sat telefona', (n.clockSkew > 0 ? 'žuri ' : 'kasni ') + Math.abs(n.clockSkew) + ' s u odnosu na Binance (skener to sam ispravlja)', Math.abs(n.clockSkew) > 30 ? 'warn' : '']);
     }
-    if(R.ws) rows.push(['Cene uživo (WebSocket)', R.ws.ok ? 'radi (prva cena za ' + R.ws.ms + ' ms)' : (R.ws.err || 'proveravam…'), R.ws.ok ? 'ok' : 'warn']);
+    if(R.ws) rows.push(['Cene uživo (WebSocket)', R.ws.ok ? 'radi (prva cena za ' + R.ws.ms + ' ms, BTC ' + R.ws.btc + ')' : (R.ws.err || 'proveravam…'), R.ws.ok ? 'ok' : 'warn']);
     var js = R.js || {}, jsTxt = Object.keys(js).map(function(u){ var x = js[u]; return u.replace(/\?.*/, '') + ': ' + (x.err ? 'GREŠKA ' + x.err : (x.parse === 'ok' ? 'ok' : 'browser ne razume kod (' + x.parse + ')') + ', ' + x.kb + ' KB za ' + (x.ms/1000).toFixed(1) + ' s'); }).join(' · ');
     if(jsTxt) rows.push(['Skripte skenera', jsTxt, Object.keys(js).some(function(u){ return js[u].err || js[u].parse !== 'ok'; }) ? 'bad' : 'ok']);
     if(R.bench != null) rows.push(['Brzina računanja', R.bench + ' ms (manje je bolje)', R.bench > SLOW ? 'warn' : 'ok']);
@@ -254,14 +270,15 @@ textarea{width:100%;min-height:120px;font:12px/1.4 ui-monospace,Menlo,Consolas,m
   function verdict(){
     var bad = [], warn = [], n = R.net || {}, d = R.dev || {}, a = R.app || {}, js = R.js || {};
     if(!d.online) bad.push('Telefon nema internet.');
-    if(n.err && n.timeHttp == null) bad.push('Bybit se ne javlja sa ove mreže. Promeni mrežu ili isključi VPN.');
-    else if(n.timeHttp === 403 || n.tickHttp === 403) bad.push('Bybit odbija ovu IP adresu (403). Ako je to privremena blokada, prođe za oko 10 minuta.');
-    else if(n.tickHttp != null && !n.tickOk) bad.push('Bybit vraća grešku za cene (HTTP ' + n.tickHttp + ').');
+    if(n.err && n.timeHttp == null) bad.push(n.reach ? 'Binance odgovara, ali browser ne sme da pročita odgovor (najčešće blokada lokacije zbog VPN-a). Isključi VPN; ako ga ne koristiš, probaj drugi browser.' : 'Binance se ne javlja sa ove mreže. Promeni mrežu ili isključi VPN.');
+    else if(HTTP_TXT[n.timeHttp] || HTTP_TXT[n.tickHttp]) bad.push(HTTP_TXT[n.timeHttp] || HTTP_TXT[n.tickHttp]);
+    else if(!n.timeOk) bad.push('Binance vraća grešku (HTTP ' + n.timeHttp + ').');
+    else if(n.tickHttp != null && !n.tickOk) bad.push('Binance vraća grešku za cene (HTTP ' + n.tickHttp + ').');
     Object.keys(js).forEach(function(u){ var x = js[u]; if(x.err) bad.push('Skripta ' + u.replace(/\?.*/, '') + ' se ne učitava: ' + x.err + '.'); else if(x.parse !== 'ok') bad.push('Browser je prestar za skener (' + x.parse + '). Ažuriraj browser.'); });
     if(d.ls && d.ls !== 'radi') bad.push('Browser ne dozvoljava lokalno čuvanje. Isključi privatni režim za ovu stranicu.');
     if(a.boot && !a.boot.ok && a.boot.n >= 2) warn.push('Skener se gasio dok se učitavao. Mogući uzrok je premalo memorije: zatvori druge aplikacije, a ako se ponovi, u Podešavanjima skenera stavi „Setupi se traže na“ na 60 coinova.');
     if(a.safe) warn.push('Uključen je bezbedni režim (samo cene). Pun skener se pokreće dugmetom u skeneru ili linkom „Otvori skener“ ispod.');
-    if(a.coolUntil) warn.push('Skener čeka do ' + hm(a.coolUntil) + ' jer ga je Bybit privremeno blokirao.');
+    if(a.coolUntil) warn.push('Skener čeka do ' + hm(a.coolUntil) + ': ' + (a.coolWhy || 'Binance je privremeno odbio zahteve.'));
     if(d.mem && d.mem <= 3) warn.push('Telefon ima ' + d.mem + ' GB memorije. Ako se skener gasi, u Podešavanjima stavi „Setupi se traže na“ na 60 coinova.');
     if(R.bench > SLOW) warn.push(GECKO
       ? 'Browser sporo računa (' + R.bench + ' ms). IronFox po defaultu gasi JIT: skener radi i bez njega, samo sporije računa. Uključuje se u IronFox podešavanjima → Security → Enable JavaScript Just-in-time Compilation (JIT), uz nešto slabiju zaštitu browsera.'
@@ -272,7 +289,7 @@ textarea{width:100%;min-height:120px;font:12px/1.4 ui-monospace,Menlo,Consolas,m
     el.className = 'verdict ' + (bad.length ? 'bad' : warn.length ? 'warn' : 'ok');
     el.innerHTML = bad.length || warn.length
       ? (bad.length ? 'Nađen problem:' : 'Skener bi trebalo da radi, uz napomene:') + '<ul>' + bad.concat(warn).map(function(t){ return '<li>' + esc(t) + '</li>'; }).join('') + '</ul>'
-      : 'Nije nađen problem: Bybit radi, skripte stižu i browser ih razume. Otvori skener linkom ispod.';
+      : 'Nije nađen problem: Binance radi, cene uživo stižu, skripte stižu i browser ih razume. Otvori skener linkom ispod.';
     R.verdict = bad.concat(warn);
   }
 
@@ -285,7 +302,7 @@ textarea{width:100%;min-height:120px;font:12px/1.4 ui-monospace,Menlo,Consolas,m
   /* ---------- popravke ---------- */
   function msg(t){ $('#fixMsg').textContent = t; }
   $('#clearCache').onclick = function(){
-    ['refs', 'refs2', 'coolUntil', 'coolWhy', 'boot', 'safeMode'].forEach(function(k){ try{ localStorage.removeItem('ews6.' + k); }catch(e){} });
+    ['refs', 'refs2', 'refs3', 'coolUntil', 'coolWhy', 'boot', 'safeMode'].forEach(function(k){ try{ localStorage.removeItem('ews6.' + k); }catch(e){} });
     msg('Obrisano: keš 1W/1M/1Y, pauza, brojač pokretanja i bezbedni režim. Podešavanja i alerti su ostali.');
     app(); verdict(); report();
   };
@@ -304,7 +321,7 @@ textarea{width:100%;min-height:120px;font:12px/1.4 ui-monospace,Menlo,Consolas,m
     function fallback(){ var ta = $('#report'); ta.focus(); ta.select(); try{ document.execCommand('copy'); msg('Izveštaj je kopiran.'); }catch(e){ msg('Označi tekst i kopiraj ga ručno.'); } }
     if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(function(){ msg('Izveštaj je kopiran.'); }, fallback); else fallback();
   };
-  $('#netBtn').onclick = function(){ bybit(); };
+  $('#netBtn').onclick = function(){ binance(); };
 
   /* ---------- prenos podešavanja ---------- */
   function xCode(){
@@ -333,7 +350,7 @@ textarea{width:100%;min-height:120px;font:12px/1.4 ui-monospace,Menlo,Consolas,m
   $('#xIron').onclick = function(){ xCopy(function(){ $('#xMsg').textContent += ' Otvaram IronFox…'; setTimeout(function(){ location.href = ironUrl(); }, 400); }); };
 
   device(); app(); report();
-  setTimeout(function(){ bench(); scripts().then(bybit); }, 50);
+  setTimeout(function(){ bench(); scripts().then(binance); }, 50);
 })();
 </script>
 </body>

@@ -248,7 +248,7 @@ label.chk input{margin-top:3px;flex:none}
     <div class="chips" id="filters" role="group" aria-label="Filter"></div>
     <div class="tablewrap" id="twrap"><table><thead><tr id="thead"></tr></thead><tbody id="tbody"></tbody></table></div>
     <button class="more" id="more" hidden>Prikaži još</button>
-    <p class="small muted" style="margin:8px 0 0">Promene su klizne: cena sada prema ceni od tačno pre 5 min, 15 min, 1h, 2h i 4h, po Bybit vremenu (istorija na 2–30 s). 1D je kao na Bybitu (24h), a 1W, 1M i 1Y su prema ceni od tačno pre 7, 30 i 365 dana. <span class="pos">●</span> ispred cene znači cenu uživo preko WebSocket-a (coinovi na ekranu); ostale cene se osvežavaju preko REST-a. Polje je obojeno kad promena pređe pola praga, a jače kad pređe prag (prag je ispod naziva kolone). Pravi OI = promena OI − promena cene za 4h. Dodir na signal otvara detalje.</p>
+    <p class="small muted" style="margin:8px 0 0">Promene su klizne: cena sada prema ceni od tačno pre 5 min, 15 min, 1h, 2h i 4h, po Binance vremenu (istorija na 2–30 s; kad je promena bar pola praga, referenca je iz Binance 1s sveća). 1D je kao na Binance-u (klizno 24h), a 1W, 1M i 1Y su prema ceni od tačno pre 7, 30 i 365 dana. <span class="pos">●</span> ispred cene znači cenu uživo preko Binance WebSocket-a (coinovi na ekranu, na 2 s); ostale cene se osvežavaju preko REST-a. Polje je obojeno kad promena pređe pola praga, a jače kad pređe prag (prag je ispod naziva kolone). Pravi OI = promena OI − promena cene za 4h. Dodir na signal otvara detalje.</p>
   </section>
 
   <section class="card" id="alerts">
@@ -326,7 +326,7 @@ label.chk input{margin-top:3px;flex:none}
   </section>
 </main>
 <noscript><div class="wrap"><div class="err">Skener traži JavaScript. Uključi ga u browseru za ovu stranicu.</div></div></noscript>
-<script src="js/engine.js?v=11"></script>
-<script src="js/app.js?v=11"></script>
+<script src="js/engine.js?v=12"></script>
+<script src="js/app.js?v=12"></script>
 </body>
 </html>

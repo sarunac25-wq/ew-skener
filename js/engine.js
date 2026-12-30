@@ -350,8 +350,8 @@ function pickBest(r){
 }
 
 /* ====================== timeframe i niži stepen ====================== */
-const TF = {'1m':{iv:'1',min:1}, '5m':{iv:'5',min:5,low:'1m'}, '15m':{iv:'15',min:15,low:'5m'}, '30m':{iv:'30',min:30,low:'5m'},
-            '1h':{iv:'60',min:60,low:'15m'}, '2h':{iv:'120',min:120,low:'30m'}, '4h':{iv:'240',min:240,low:'1h'}};
+const TF = {'1m':{iv:'1m',min:1}, '5m':{iv:'5m',min:5,low:'1m'}, '15m':{iv:'15m',min:15,low:'5m'}, '30m':{iv:'30m',min:30,low:'5m'},
+            '1h':{iv:'1h',min:60,low:'15m'}, '2h':{iv:'2h',min:120,low:'30m'}, '4h':{iv:'4h',min:240,low:'1h'}};   // iv = Binance interval
 
 function zzHL(h, l, at, k, s, e){
   const piv = []; let dir = 0, hi = s, lo = s;
